@@ -46,6 +46,12 @@ service cloud.firestore {
         ]);
     }
 
+    // Public anonymized school records board (contains NO student names, IDs, or PII)
+    match /publicRecords/{workspaceId} {
+      allow read: if true;
+      allow write: if isWorkspaceTeacher(workspaceId);
+    }
+
     // Teacher account requests submitted from the Sign-In screen (Admin-approved)
     match /accountRequests/{requestId} {
       allow create: if

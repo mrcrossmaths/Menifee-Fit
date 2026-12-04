@@ -27,6 +27,8 @@ import {
   isSuperAdminEmail,
 } from "./defaults";
 
+import { computeAnonymousPublicRecords } from "./recordsUtils";
+
 const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v3";
 const demoListeners = new Set();
 
@@ -1969,4 +1971,84 @@ export async function fetchAllYearsActivities(
     })
   );
   return results;
+}
+
+// ---------- Public Anonymous Records Board ----------
+
+export async function syncPublicRecords(
+  workspaceId,
+  snapshot,
+  demoMode = false
+) {
+  if (!workspaceId || !snapshot) return;
+  if (demoMode) {
+    const state = readDemoState();
+    state.publicRecordsByWorkspace = {
+      ...state.publicRecordsByWorkspace,
+      [workspaceId]: {
+        ...snapshot,
+        updatedAt: Date.now(),
+      },
+    };
+    writeDemoState(state);
+    return;
+  }
+
+  await setDoc(doc(db, "publicRecords", workspaceId), {
+    ...snapshot,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function fetchAllPublicRecords(demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    const list = (state.workspaces || [])
+      .map((ws) => {
+        const stored = state.publicRecordsByWorkspace?.[ws.id];
+        if (stored) return stored;
+        const years = state.schoolYearsByWorkspace?.[ws.id] || [];
+        const activeYear = years.find((y) => !y.archived) || years[0] || null;
+        const students = activeYear
+          ? state.studentsByYear?.[activeYear.id] || []
+          : [];
+        const activities = activeYear
+          ? state.activitiesByYear?.[activeYear.id] || []
+          : [];
+        const computed = computeAnonymousPublicRecords({
+          workspace: ws,
+          activeYear,
+          students,
+          activities,
+        });
+        return computed ? { ...computed, updatedAt: Date.now() } : null;
+      })
+      .filter(Boolean);
+    list.sort((a, b) =>
+      String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
+    );
+    return list;
+  }
+
+  const snap = await getDocs(collection(db, "publicRecords"));
+  const list = (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+  list.sort((a, b) =>
+    String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
+  );
+  return list;
+}
+
+export async function fetchPublicRecordByWorkspace(
+  workspaceId,
+  demoMode = false
+) {
+  if (!workspaceId) return null;
+  if (demoMode) {
+    const all = await fetchAllPublicRecords(true);
+    return all.find((r) => r.workspaceId === workspaceId) || null;
+  }
+
+  const snap = await getDoc(doc(db, "publicRecords", workspaceId));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() };
 }

@@ -7,6 +7,14 @@
     {
       "source": "/__/auth/:path*",
       "destination": "https://menifee-fit.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/records",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/records/:path*",
+      "destination": "/index.html"
     }
   ]
 }
