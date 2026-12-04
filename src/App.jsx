@@ -9,7 +9,9 @@ import {
 } from "firebase/auth";
 import { auth, isFirebaseConfigured } from "./lib/firebase";
 import {
+  deletePublicRecords,
   ensureTeacherWorkspace,
+  isPublicRecordsSlugTaken,
   joinWorkspaceByCode,
   resetDemoState,
   submitAccountRequest,
@@ -18,6 +20,7 @@ import {
   subscribeStudents,
   subscribeWorkspace,
   syncPublicRecords,
+  toggleTeacherPublicRecords,
   updateWorkspace,
   upsertUserRecord,
 } from "./lib/dataStore";
@@ -30,6 +33,9 @@ import { getTeacherLabel } from "./lib/schoolHelpers";
 import {
   buildPublicRecordsHash,
   computeAnonymousPublicRecords,
+  getOptedInPublicTeacherUids,
+  getPublicRecordsSlug,
+  slugifySchoolName,
 } from "./lib/recordsUtils";
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
 import ActivitiesHub from "./components/ActivitiesHub";
@@ -86,15 +92,15 @@ function parsePublicRecordsRoute() {
   if (typeof window === "undefined") return null;
   const pathname = window.location.pathname || "/";
   if (pathname === "/records" || pathname === "/records/") {
-    return { workspaceId: "" };
+    return { schoolKey: "" };
   }
   if (pathname.startsWith("/records/")) {
-    const rawId = pathname.slice("/records/".length).split("/")[0] || "";
-    return { workspaceId: decodeURIComponent(rawId).trim() };
+    const rawKey = pathname.slice("/records/".length).split("/")[0] || "";
+    return { schoolKey: decodeURIComponent(rawKey).trim() };
   }
   const params = new URLSearchParams(window.location.search);
   if (params.has("records")) {
-    return { workspaceId: (params.get("records") || "").trim() };
+    return { schoolKey: (params.get("records") || "").trim() };
   }
   return null;
 }
@@ -144,6 +150,9 @@ export default function App() {
   const [activitiesLoadedYearId, setActivitiesLoadedYearId] = useState("");
   const lastSyncedRecordsHashRef = useRef("");
   const [syncingPublicRecords, setSyncingPublicRecords] = useState(false);
+  const [togglingPublicRecords, setTogglingPublicRecords] = useState(false);
+  const [settingsSlugDraft, setSettingsSlugDraft] = useState("");
+  const [savingSlug, setSavingSlug] = useState(false);
 
   // Navigation & UI state
   const [activeTab, setActiveTab] = useState("activities"); // activities | rosters | setup | reports | admin
@@ -373,7 +382,34 @@ export default function App() {
     [schoolYears, activeYearId]
   );
 
-  // Automatically keep the anonymous public records board synced for the active school year
+  const brandColor = workspace?.themeColor || "#0f4c81";
+  const activeLogoUrl = workspace?.logoDataUrl || "";
+  const currentTeacherUid = demoMode ? "demo-admin" : user?.uid || "";
+  const currentTeacherName = getTeacherLabel(
+    workspace,
+    currentTeacherUid,
+    user?.displayName || ""
+  );
+  const optedInPublicTeacherUids = useMemo(
+    () => getOptedInPublicTeacherUids(workspace),
+    [workspace]
+  );
+  const isMyRecordsPublic = Boolean(
+    currentTeacherUid && optedInPublicTeacherUids.includes(currentTeacherUid)
+  );
+  const isSchoolPublicRecordsLive = optedInPublicTeacherUids.length > 0;
+  const publicRecordsSlug = useMemo(
+    () => getPublicRecordsSlug(workspace),
+    [workspace]
+  );
+  const publicRecordsUrl =
+    workspace?.id && typeof window !== "undefined"
+      ? `${window.location.origin}/records/${encodeURIComponent(
+          publicRecordsSlug || workspace.id
+        )}`
+      : "";
+
+  // Automatically keep the anonymous public records board synced ONLY when at least one teacher opted in
   useEffect(() => {
     if (
       !workspace?.id ||
@@ -384,6 +420,21 @@ export default function App() {
       activitiesLoadedYearId !== activeYear.id
     ) {
       return;
+    }
+
+    if (optedInPublicTeacherUids.length === 0) {
+      const privateKey = `${workspace.id}:PRIVATE`;
+      if (lastSyncedRecordsHashRef.current === privateKey) return;
+      const timer = setTimeout(() => {
+        deletePublicRecords(workspace.id, demoMode)
+          .then(() => {
+            lastSyncedRecordsHashRef.current = privateKey;
+          })
+          .catch((err) => {
+            console.warn("Could not unpublish public records:", err?.message || err);
+          });
+      }, 600);
+      return () => clearTimeout(timer);
     }
 
     const snapshot = computeAnonymousPublicRecords({
@@ -417,17 +468,9 @@ export default function App() {
     workspaceLoading,
     studentsLoadedYearId,
     activitiesLoadedYearId,
+    optedInPublicTeacherUids,
     demoMode,
   ]);
-
-  const brandColor = workspace?.themeColor || "#0f4c81";
-  const activeLogoUrl = workspace?.logoDataUrl || "";
-  const currentTeacherUid = demoMode ? "demo-admin" : user?.uid || "";
-  const currentTeacherName = getTeacherLabel(
-    workspace,
-    currentTeacherUid,
-    user?.displayName || ""
-  );
 
   // Auth handlers (Google Sign-In + Request Account)
   const markPendingRedirect = () => {
@@ -578,6 +621,7 @@ export default function App() {
     setSettingsNameDraft(workspace?.name || "");
     setSettingsSchoolDraft(workspace?.schoolName || "");
     setSettingsTeacherNameDraft(currentTeacherName || "");
+    setSettingsSlugDraft(getPublicRecordsSlug(workspace));
     setJoinCodeInput("");
     setSettingsStatus("");
     setSettingsOpen(true);
@@ -686,13 +730,13 @@ export default function App() {
     window.history.replaceState({}, "", url.toString());
   };
 
-  const openPublicRecordsPage = (wsId = "") => {
-    const cleanId = String(wsId || "").trim();
-    const nextPath = cleanId
-      ? `/records/${encodeURIComponent(cleanId)}`
+  const openPublicRecordsPage = (key = "") => {
+    const cleanKey = String(key || "").trim();
+    const nextPath = cleanKey
+      ? `/records/${encodeURIComponent(cleanKey)}`
       : "/records";
     window.history.pushState({}, "", nextPath);
-    setPublicRecordsTarget({ workspaceId: cleanId });
+    setPublicRecordsTarget({ schoolKey: cleanKey });
   };
 
   const exitPublicRecordsPage = () => {
@@ -700,8 +744,125 @@ export default function App() {
     setPublicRecordsTarget(null);
   };
 
+  const handleToggleMyPublicRecords = async (shouldEnable) => {
+    if (!workspace?.id || !currentTeacherUid) return;
+    setTogglingPublicRecords(true);
+    setSettingsStatus("");
+    try {
+      const slugToUse = getPublicRecordsSlug(workspace);
+      await toggleTeacherPublicRecords(
+        workspace.id,
+        currentTeacherUid,
+        shouldEnable,
+        workspace.publicRecordsSlug ? "" : slugToUse,
+        demoMode
+      );
+
+      const nextUids = shouldEnable
+        ? Array.from(new Set([...optedInPublicTeacherUids, currentTeacherUid]))
+        : optedInPublicTeacherUids.filter((id) => id !== currentTeacherUid);
+
+      const nextWs = {
+        ...workspace,
+        publicRecordsTeacherUids: nextUids,
+        publicRecordsSlug: workspace.publicRecordsSlug || slugToUse,
+      };
+
+      if (nextUids.length === 0) {
+        await deletePublicRecords(workspace.id, demoMode);
+        lastSyncedRecordsHashRef.current = `${workspace.id}:PRIVATE`;
+        setSettingsStatus(
+          "Your records are now private (no teachers at this school are sharing publicly)."
+        );
+      } else if (activeYear?.id) {
+        const snapshot = computeAnonymousPublicRecords({
+          workspace: nextWs,
+          activeYear,
+          students,
+          activities,
+        });
+        if (snapshot) {
+          await syncPublicRecords(workspace.id, snapshot, demoMode);
+          lastSyncedRecordsHashRef.current = `${workspace.id}:${buildPublicRecordsHash(
+            snapshot
+          )}`;
+        }
+        setSettingsStatus(
+          shouldEnable
+            ? "Your anonymous records are now LIVE on your school's unique student page!"
+            : "Your records have been removed from the school's public page."
+        );
+      }
+    } catch (err) {
+      alert(
+        "Could not update public records setting: " +
+          (err?.message || "Unknown error")
+      );
+    } finally {
+      setTogglingPublicRecords(false);
+    }
+  };
+
+  const handleSavePublicSlug = async (e) => {
+    e.preventDefault();
+    if (!workspace?.id) return;
+    const cleanSlug = slugifySchoolName(settingsSlugDraft);
+    if (!cleanSlug || cleanSlug.length < 2) {
+      setSettingsStatus(
+        "School page link must be at least 2 letters or numbers (e.g., mvms)."
+      );
+      return;
+    }
+    setSavingSlug(true);
+    setSettingsStatus("");
+    try {
+      const taken = await isPublicRecordsSlugTaken(
+        cleanSlug,
+        workspace.id,
+        demoMode
+      );
+      if (taken) {
+        setSettingsStatus(
+          `The link "/records/${cleanSlug}" is already used by another school. Try a different short name.`
+        );
+        return;
+      }
+      await updateWorkspace(
+        workspace.id,
+        { publicRecordsSlug: cleanSlug },
+        demoMode
+      );
+      setSettingsSlugDraft(cleanSlug);
+      if (optedInPublicTeacherUids.length > 0 && activeYear?.id) {
+        const snapshot = computeAnonymousPublicRecords({
+          workspace: { ...workspace, publicRecordsSlug: cleanSlug },
+          activeYear,
+          students,
+          activities,
+        });
+        if (snapshot) {
+          await syncPublicRecords(workspace.id, snapshot, demoMode);
+          lastSyncedRecordsHashRef.current = `${workspace.id}:${buildPublicRecordsHash(
+            snapshot
+          )}`;
+        }
+      }
+      setSettingsStatus(`Saved unique school page URL: /records/${cleanSlug}`);
+    } catch (err) {
+      setSettingsStatus(err?.message || "Could not update school page URL.");
+    } finally {
+      setSavingSlug(false);
+    }
+  };
+
   const handleManualSyncPublicRecords = async () => {
     if (!workspace?.id || !activeYear?.id) return;
+    if (optedInPublicTeacherUids.length === 0) {
+      setSettingsStatus(
+        "Turn on 'Make My Records Public' first so your school's page goes live."
+      );
+      return;
+    }
     setSyncingPublicRecords(true);
     setSettingsStatus("");
     try {
@@ -745,7 +906,7 @@ export default function App() {
   if (publicRecordsTarget) {
     return (
       <PublicRecordsPage
-        initialWorkspaceId={publicRecordsTarget.workspaceId}
+        initialSchoolKey={publicRecordsTarget.schoolKey}
         isSignedIn={Boolean(user || demoMode)}
         onExitPublic={exitPublicRecordsPage}
         demoMode={demoMode || !isFirebaseConfigured}
@@ -1526,6 +1687,13 @@ export default function App() {
             selectedPeriod={selectedPeriod}
             onSelectPeriod={setSelectedPeriod}
             currentTeacherUid={currentTeacherUid}
+            isMyRecordsPublic={isMyRecordsPublic}
+            isSchoolPublicRecordsLive={isSchoolPublicRecordsLive}
+            optedInPublicCount={optedInPublicTeacherUids.length}
+            publicRecordsUrl={publicRecordsUrl}
+            togglingPublicRecords={togglingPublicRecords}
+            onToggleMyPublicRecords={handleToggleMyPublicRecords}
+            onOpenPublicRecords={() => openPublicRecordsPage(publicRecordsSlug)}
             demoMode={demoMode}
           />
         )}
@@ -1688,52 +1856,121 @@ export default function App() {
               </button>
             </form>
 
-            {/* Public Student Records Link */}
+            {/* Public Student Records Toggle & Unique School URL */}
             {workspace?.id && (
-              <div className="border-t border-slate-200 pt-3 space-y-2">
-                <div className="text-xs font-bold text-slate-800">
-                  🏆 Public Student Records Page (No Student Names)
-                </div>
-                <p className="text-[11px] text-slate-500">
-                  Share this link with students so they can view current school, teacher, period, and gender records anonymously without signing in.
-                </p>
-                <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2">
-                  <span className="font-mono text-[11px] text-slate-700 truncate flex-1">
-                    {`${window.location.origin}/records/${workspace.id}`}
+              <div className="border-t border-slate-200 pt-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-800">
+                    🏆 Public Student Records Page
+                  </div>
+                  <span
+                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                      isSchoolPublicRecordsLive
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-slate-200 text-slate-600"
+                    }`}
+                  >
+                    {isSchoolPublicRecordsLive
+                      ? `Live (${optedInPublicTeacherUids.length} ${
+                          optedInPublicTeacherUids.length === 1
+                            ? "teacher"
+                            : "teachers"
+                        })`
+                      : "Private"}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(
-                        `${window.location.origin}/records/${workspace.id}`
-                      );
-                      setSettingsStatus("Copied public student records link!");
-                    }}
-                    className="text-xs text-sky-700 font-bold hover:underline shrink-0"
-                  >
-                    Copy Link
-                  </button>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingsOpen(false);
-                      openPublicRecordsPage(workspace.id);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
-                  >
-                    Open Records Page
-                  </button>
-                  <button
-                    type="button"
-                    disabled={syncingPublicRecords}
-                    onClick={handleManualSyncPublicRecords}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {syncingPublicRecords ? "Refreshing..." : "Refresh Records Now"}
-                  </button>
-                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Turn this on to make <strong>your</strong> anonymous class, period, gender, and school records visible on your school&apos;s unique student page (zero student names are ever shown).
+                </p>
+
+                <button
+                  type="button"
+                  disabled={togglingPublicRecords}
+                  onClick={() => handleToggleMyPublicRecords(!isMyRecordsPublic)}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition disabled:opacity-50 ${
+                    isMyRecordsPublic
+                      ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                      : "bg-slate-900 hover:bg-slate-800 text-white"
+                  }`}
+                >
+                  {togglingPublicRecords
+                    ? "Updating..."
+                    : isMyRecordsPublic
+                    ? "✓ My Records Are Public (Click to Make Private)"
+                    : "Make My Records Public for Students"}
+                </button>
+
+                <form onSubmit={handleSavePublicSlug} className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Unique School Page Link
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center flex-1 border border-slate-300 rounded-lg bg-slate-50 overflow-hidden">
+                      <span className="px-2 py-1.5 text-[11px] font-mono text-slate-500 border-r border-slate-200 shrink-0">
+                        /records/
+                      </span>
+                      <input
+                        type="text"
+                        value={settingsSlugDraft}
+                        onChange={(e) => setSettingsSlugDraft(e.target.value)}
+                        placeholder="e.g., mvms"
+                        className="flex-1 min-w-0 bg-white px-2 py-1.5 text-xs font-mono text-slate-900 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingSlug}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-50 shrink-0"
+                    >
+                      {savingSlug ? "Saving..." : "Save"}
+                    </button>
+                  </div>
+                </form>
+
+                {isSchoolPublicRecordsLive && (
+                  <>
+                    <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2">
+                      <span className="font-mono text-[11px] text-slate-700 truncate flex-1">
+                        {publicRecordsUrl}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(publicRecordsUrl);
+                          setSettingsStatus(
+                            "Copied unique school student records link!"
+                          );
+                        }}
+                        className="text-xs text-sky-700 font-bold hover:underline shrink-0"
+                      >
+                        Copy Link
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          openPublicRecordsPage(publicRecordsSlug);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
+                      >
+                        Open School Records Page
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncingPublicRecords}
+                        onClick={handleManualSyncPublicRecords}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
+                      >
+                        {syncingPublicRecords
+                          ? "Refreshing..."
+                          : "Refresh Records Now"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 

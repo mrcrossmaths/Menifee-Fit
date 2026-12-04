@@ -16,6 +16,10 @@ import {
 } from "../lib/dataStore";
 import { isSuperAdminEmail } from "../lib/defaults";
 import { sendTeacherInviteEmail } from "../lib/inviteEmail";
+import {
+  getOptedInPublicTeacherUids,
+  getPublicRecordsSlug,
+} from "../lib/recordsUtils";
 
 function formatTimestamp(ts) {
   if (!ts) return "";
@@ -744,29 +748,44 @@ export default function SuperAdminPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <a
-                      href={`/records/${encodeURIComponent(ws.id)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
-                    >
-                      🏆 Public Records
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.origin}/records/${encodeURIComponent(
-                          ws.id
-                        )}`;
-                        navigator.clipboard.writeText(url);
-                        setStatusMsg(
-                          `Copied public student records link for "${ws.name}".`
+                    {(() => {
+                      const optedIn = getOptedInPublicTeacherUids(ws);
+                      const slug = getPublicRecordsSlug(ws);
+                      if (optedIn.length === 0) {
+                        return (
+                          <span className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
+                            Records: Private
+                          </span>
                         );
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
-                    >
-                      Copy Records Link
-                    </button>
+                      }
+                      return (
+                        <>
+                          <a
+                            href={`/records/${encodeURIComponent(slug)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
+                          >
+                            🏆 Public Records ({optedIn.length})
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const url = `${window.location.origin}/records/${encodeURIComponent(
+                                slug
+                              )}`;
+                              navigator.clipboard.writeText(url);
+                              setStatusMsg(
+                                `Copied unique public records link for "${ws.name}": ${url}`
+                              );
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                          >
+                            Copy Link
+                          </button>
+                        </>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => onSelectWorkspace(ws)}

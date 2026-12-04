@@ -2,6 +2,35 @@ import { PERIOD_NUMBERS } from "./defaults";
 import { formatDuration, normalizeGender } from "./formatters";
 import { getSchoolTeachers, getStudentOwnerUid, getTeacherLabel } from "./schoolHelpers";
 
+export function slugifySchoolName(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50);
+}
+
+export function getPublicRecordsSlug(workspace) {
+  const custom = slugifySchoolName(workspace?.publicRecordsSlug);
+  if (custom) return custom;
+  const fromName = slugifySchoolName(workspace?.name);
+  if (fromName) return fromName;
+  return String(workspace?.id || "").trim();
+}
+
+export function getOptedInPublicTeacherUids(workspace) {
+  if (!Array.isArray(workspace?.publicRecordsTeacherUids)) return [];
+  return Array.from(
+    new Set(
+      workspace.publicRecordsTeacherUids
+        .map((uid) => String(uid || "").trim())
+        .filter(Boolean)
+    )
+  );
+}
+
 /**
  * Picks the better record between an existing record and a candidate score.
  * Timed activities: lower timeMs is better.
@@ -41,8 +70,11 @@ function applyCandidateToBucket(bucket, candidate, gender, isTimed) {
 
 /**
  * Computes a 100% anonymous public records snapshot for a school workspace.
- * Contains ONLY school branding, teacher display names (no emails),
- * period labels (1-6), exercise metadata, and top numeric records by:
+ * ONLY includes teachers who have explicitly opted in via `workspace.publicRecordsTeacherUids`.
+ * Returns `null` if no teachers at this school have enabled public records.
+ *
+ * Contains ONLY school branding, unique URL slug, participating teacher display names
+ * (no emails), period labels (1-6), exercise metadata, and top numeric records by:
  *   - Overall school record (overall + by gender)
  *   - Period (1-6, overall + by gender)
  *   - Teacher (overall + by gender + by period 1-6 overall & by gender)
@@ -54,6 +86,10 @@ export function computeAnonymousPublicRecords({
   activities = [],
 }) {
   if (!workspace?.id) return null;
+
+  const optedInUids = getOptedInPublicTeacherUids(workspace);
+  if (optedInUids.length === 0) return null;
+  const optedInSet = new Set(optedInUids);
 
   const studentById = new Map((students || []).map((s) => [s.id, s]));
 
@@ -67,13 +103,23 @@ export function computeAnonymousPublicRecords({
     };
   });
 
-  // Collect teachers (display name only — never include email addresses)
+  // Collect ONLY opted-in teachers (display name only — never include email addresses)
   const teacherMap = new Map();
   getSchoolTeachers(workspace).forEach((t) => {
-    if (!t.isSuspended && t.uid) {
+    if (!t.isSuspended && t.uid && optedInSet.has(t.uid)) {
       teacherMap.set(t.uid, {
         uid: t.uid,
         name: t.name || "PE Teacher",
+      });
+    }
+  });
+
+  // Also ensure every optedInUid (e.g. Super Admin supporting a school) has a label
+  optedInUids.forEach((uid) => {
+    if (!teacherMap.has(uid)) {
+      teacherMap.set(uid, {
+        uid,
+        name: getTeacherLabel(workspace, uid, ""),
       });
     }
   });
@@ -114,7 +160,7 @@ export function computeAnonymousPublicRecords({
     });
   });
 
-  // Iterate all activities and recorded results to find best scores anonymously
+  // Iterate all activities and recorded results belonging to opted-in teachers
   (activities || []).forEach((act) => {
     if (!act?.exerciseId) return;
     const acc = accumulators.get(act.exerciseId);
@@ -140,17 +186,21 @@ export function computeAnonymousPublicRecords({
       if (value === null) return;
 
       const stu = studentById.get(stuDocId);
-      const gender = normalizeGender(stu?.gender || res.gender || "");
-      if (gender) genderSet.add(gender);
-
-      const period = actPeriod || Number(stu?.period) || 0;
       const teacherUid =
         (stu ? getStudentOwnerUid(stu, workspace) : "") ||
         String(act.teacherUid || "").trim() ||
         String(workspace.ownerUid || "").trim() ||
         "";
 
-      if (teacherUid && !teacherMap.has(teacherUid)) {
+      // Only include scores from teachers who have made their records public
+      if (!teacherUid || !optedInSet.has(teacherUid)) return;
+
+      const gender = normalizeGender(stu?.gender || res.gender || "");
+      if (gender) genderSet.add(gender);
+
+      const period = actPeriod || Number(stu?.period) || 0;
+
+      if (!teacherMap.has(teacherUid)) {
         const fallbackName = stu?.teacherName || act.teacherName || "";
         teacherMap.set(teacherUid, {
           uid: teacherUid,
@@ -171,7 +221,7 @@ export function computeAnonymousPublicRecords({
         date: actDate,
       };
 
-      // 1. Overall School Record
+      // 1. Overall School Record (across participating teachers)
       applyCandidateToBucket(acc.schoolRecord, candidate, gender, isTimed);
 
       // 2. School-Wide Period Record
@@ -184,27 +234,25 @@ export function computeAnonymousPublicRecords({
       }
 
       // 3. Teacher Record (overall + per period)
-      if (teacherUid) {
-        if (!acc.byTeacher[teacherUid]) {
-          acc.byTeacher[teacherUid] = {
-            ...createRecordBucket(),
-            byPeriod: {},
-          };
-        }
-        applyCandidateToBucket(acc.byTeacher[teacherUid], candidate, gender, isTimed);
+      if (!acc.byTeacher[teacherUid]) {
+        acc.byTeacher[teacherUid] = {
+          ...createRecordBucket(),
+          byPeriod: {},
+        };
+      }
+      applyCandidateToBucket(acc.byTeacher[teacherUid], candidate, gender, isTimed);
 
-        if (period >= 1 && period <= 6) {
-          const pKey = String(period);
-          if (!acc.byTeacher[teacherUid].byPeriod[pKey]) {
-            acc.byTeacher[teacherUid].byPeriod[pKey] = createRecordBucket();
-          }
-          applyCandidateToBucket(
-            acc.byTeacher[teacherUid].byPeriod[pKey],
-            candidate,
-            gender,
-            isTimed
-          );
+      if (period >= 1 && period <= 6) {
+        const pKey = String(period);
+        if (!acc.byTeacher[teacherUid].byPeriod[pKey]) {
+          acc.byTeacher[teacherUid].byPeriod[pKey] = createRecordBucket();
         }
+        applyCandidateToBucket(
+          acc.byTeacher[teacherUid].byPeriod[pKey],
+          candidate,
+          gender,
+          isTimed
+        );
       }
     });
   });
@@ -222,6 +270,7 @@ export function computeAnonymousPublicRecords({
 
   return {
     workspaceId: workspace.id,
+    slug: getPublicRecordsSlug(workspace),
     schoolName: String(workspace.name || "PE Department").trim(),
     subtitle: String(workspace.schoolName || "").trim(),
     themeColor: workspace.themeColor || "#0f4c81",

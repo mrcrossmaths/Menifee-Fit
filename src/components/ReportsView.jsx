@@ -35,8 +35,16 @@ export default function ReportsView({
   selectedPeriod = 1,
   onSelectPeriod,
   currentTeacherUid = "",
+  isMyRecordsPublic = false,
+  isSchoolPublicRecordsLive = false,
+  optedInPublicCount = 0,
+  publicRecordsUrl = "",
+  togglingPublicRecords = false,
+  onToggleMyPublicRecords,
+  onOpenPublicRecords,
   demoMode = false,
 }) {
+  const [copiedPublicLink, setCopiedPublicLink] = useState(false);
   const [subTab, setSubTab] = useState("classSummary"); // classSummary | studentReports | schoolRankings | matrix | studentHistory
   const [teacherScope, setTeacherScope] = useState("mine"); // "mine" | "school"
   const [teacherFilterUid, setTeacherFilterUid] = useState("ALL");
@@ -822,6 +830,86 @@ export default function ReportsView({
 
   return (
     <div className="space-y-5">
+      {/* Public Student Records Opt-In Banner */}
+      {onToggleMyPublicRecords && (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-extrabold text-slate-900">
+                🏆 Public Student Records Page
+              </span>
+              <span
+                className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                  isSchoolPublicRecordsLive
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-slate-200 text-slate-600"
+                }`}
+              >
+                {isSchoolPublicRecordsLive
+                  ? `Live (${optedInPublicCount} ${
+                      optedInPublicCount === 1 ? "teacher" : "teachers"
+                    })`
+                  : "Private"}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600">
+              {isMyRecordsPublic
+                ? "Your anonymous records (by teacher, period, gender, and school—no student names) are visible on your school's unique student page."
+                : "Your records are currently private. Turn this on to publish your anonymous class records to your school's student records page."}
+            </p>
+            {isSchoolPublicRecordsLive && publicRecordsUrl && (
+              <div className="text-[11px] font-mono text-slate-500 truncate">
+                {publicRecordsUrl}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={togglingPublicRecords}
+              onClick={() => onToggleMyPublicRecords(!isMyRecordsPublic)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition disabled:opacity-50 ${
+                isMyRecordsPublic
+                  ? "bg-emerald-700 hover:bg-emerald-800 text-white"
+                  : "bg-[#0f4c81] hover:bg-[#0c3e69] text-white"
+              }`}
+            >
+              {togglingPublicRecords
+                ? "Updating..."
+                : isMyRecordsPublic
+                ? "✓ Public (Make Private)"
+                : "Make My Records Public"}
+            </button>
+
+            {isSchoolPublicRecordsLive && publicRecordsUrl && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(publicRecordsUrl);
+                    setCopiedPublicLink(true);
+                    setTimeout(() => setCopiedPublicLink(false), 2000);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
+                >
+                  {copiedPublicLink ? "Copied!" : "Copy Student Link"}
+                </button>
+                {onOpenPublicRecords && (
+                  <button
+                    type="button"
+                    onClick={onOpenPublicRecords}
+                    className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
+                  >
+                    View Page
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Report Mode Switcher & Shared Period Filter */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-2">
