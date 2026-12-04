@@ -90,13 +90,24 @@ git push -u origin main
    - `VITE_FIREBASE_STORAGE_BUCKET`
    - `VITE_FIREBASE_MESSAGING_SENDER_ID`
    - `VITE_FIREBASE_APP_ID`
-   - *(Optional)* `VITE_TEACHER_INVITE_CODE`
+   - **Automatic Teacher Sign-In Emails (Recommended — pick one):**
+     - **Gmail SMTP (free with a Google App Password):**
+       - `GMAIL_USER` = `ddprophoto@gmail.com`
+       - `GMAIL_APP_PASSWORD` = *(16-character App Password from Google Account → Security → 2-Step Verification → App passwords)*
+     - **OR Resend:**
+       - `RESEND_API_KEY` = `re_...`
+       - `RESEND_FROM` = `Menifee-Fit <invites@yourdomain.com>` *(optional)*
+     - *(If neither is set, Super Admin still provides a 1-click "Open Pre-Filled Invite in Gmail" button whenever you add or approve a teacher.)*
 5. Click **Deploy**.
-6. **CRITICAL FINAL STEP — Authorize Your Vercel Domain in Firebase:**
-   - Copy your deployed Vercel URL (e.g., `menifee-fit.vercel.app`).
-   - Return to **Firebase Console → Authentication → Settings → Authorized domains**.
-   - Click **Add domain** and add `menifee-fit.vercel.app` (and any custom district domain you attach later).
-   - Without this step, Google Sign-In popups will be blocked on the live Vercel site.
+6. **CRITICAL FINAL STEP — Authorize Your Domains & OAuth Redirect URIs:**
+   - **Firebase Console → Authentication → Settings → Authorized domains:**
+     Add both `menifee-fit.crosstechnow.com` and `menifee-fit.vercel.app`.
+   - **Google Cloud Console → APIs & Services → Credentials → Web client (auto created by Google Service) → Authorized redirect URIs:**
+     Make sure these redirect URIs are listed so same-origin Google Sign-In works on iPhone, iPad, Safari, Firefox, and Chrome:
+     - `https://menifee-fit.crosstechnow.com/__/auth/handler`
+     - `https://menifee-fit.vercel.app/__/auth/handler`
+     - `https://menifee-fit.firebaseapp.com/__/auth/handler`
+   - **Firestore Rules:** Paste the latest `firestore.rules` into **Firebase Console → Firestore Database → Rules** and click **Publish** (required for the new `accountRequests` approval queue).
 
 ---
 

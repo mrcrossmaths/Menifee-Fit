@@ -2,15 +2,41 @@ import { useEffect, useMemo, useState } from "react";
 import {
   adminAddTeacherToWorkspace,
   adminCreateWorkspace,
+  adminDeleteAccountRequest,
   adminDeleteWorkspace,
   adminMoveTeacherToSchool,
   adminRemoveTeacherFromWorkspace,
   adminToggleDisableUser,
   adminToggleSuspendTeacher,
+  adminUpdateAccountRequest,
+  emailMapKey,
+  subscribeAccountRequests,
   subscribeAllUsers,
   subscribeAllWorkspaces,
 } from "../lib/dataStore";
 import { isSuperAdminEmail } from "../lib/defaults";
+import { sendTeacherInviteEmail } from "../lib/inviteEmail";
+
+function formatTimestamp(ts) {
+  if (!ts) return "";
+  try {
+    const date =
+      typeof ts?.toDate === "function"
+        ? ts.toDate()
+        : typeof ts === "number"
+        ? new Date(ts)
+        : new Date(ts);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
 
 export default function SuperAdminPanel({
   currentUser,
@@ -20,8 +46,15 @@ export default function SuperAdminPanel({
 }) {
   const [workspaces, setWorkspaces] = useState([]);
   const [users, setUsers] = useState([]);
+  const [accountRequests, setAccountRequests] = useState([]);
+  const [showPastRequests, setShowPastRequests] = useState(false);
+  const [requestSchoolDrafts, setRequestSchoolDrafts] = useState({});
+  const [processingReqId, setProcessingReqId] = useState("");
+
   const [search, setSearch] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
+  const [inviteFallback, setInviteFallback] = useState(null);
+  const [sendingInviteKey, setSendingInviteKey] = useState("");
 
   // Create Workspace form
   const [newWsName, setNewWsName] = useState("");
@@ -31,67 +64,249 @@ export default function SuperAdminPanel({
 
   // Per-workspace "Add Teacher by Email" input drafts & user school move drafts
   const [addEmailDrafts, setAddEmailDrafts] = useState({});
+  const [addNameDrafts, setAddNameDrafts] = useState({});
+  const [addingWsId, setAddingWsId] = useState("");
   const [userSchoolDrafts, setUserSchoolDrafts] = useState({});
   const [movingKey, setMovingKey] = useState("");
 
   useEffect(() => {
     const unsubWs = subscribeAllWorkspaces(setWorkspaces, demoMode);
     const unsubUsers = subscribeAllUsers(setUsers, demoMode);
+    const unsubReqs = subscribeAccountRequests(setAccountRequests, demoMode);
     return () => {
       unsubWs();
       unsubUsers();
+      unsubReqs();
     };
   }, [demoMode]);
+
+  const pendingRequests = useMemo(
+    () => accountRequests.filter((r) => (r.status || "pending") === "pending"),
+    [accountRequests]
+  );
+
+  const pastRequests = useMemo(
+    () => accountRequests.filter((r) => (r.status || "pending") !== "pending"),
+    [accountRequests]
+  );
 
   const filteredWorkspaces = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return workspaces;
     return workspaces.filter((ws) => {
       const emails = Object.values(ws.teacherEmails || {}).join(" ");
+      const names = Object.values(ws.teacherNames || {}).join(" ");
       const pending = (ws.pendingTeacherEmails || []).join(" ");
       const hay = `${ws.name || ""} ${ws.schoolName || ""} ${
         ws.joinCode || ""
-      } ${emails} ${pending}`.toLowerCase();
+      } ${emails} ${names} ${pending}`.toLowerCase();
       return hay.includes(q);
     });
   }, [workspaces, search]);
+
+  const getDefaultSchoolTargetForRequest = (req) => {
+    const reqSchoolLower = String(req.schoolName || "")
+      .trim()
+      .toLowerCase();
+    if (reqSchoolLower) {
+      const exactOrPartial = workspaces.find((ws) => {
+        const wsName = String(ws.name || "").trim().toLowerCase();
+        return (
+          wsName === reqSchoolLower ||
+          wsName.includes(reqSchoolLower) ||
+          reqSchoolLower.includes(wsName)
+        );
+      });
+      if (exactOrPartial) return exactOrPartial.id;
+    }
+    return "__CREATE_NEW__";
+  };
+
+  const triggerInviteEmail = async ({
+    toEmail,
+    teacherName = "",
+    schoolName = "",
+    actionLabel = "",
+  }) => {
+    const key = `${toEmail}:${schoolName}`;
+    setSendingInviteKey(key);
+    setInviteFallback(null);
+    try {
+      const res = await sendTeacherInviteEmail({
+        currentUser,
+        toEmail,
+        teacherName,
+        schoolName,
+        demoMode,
+      });
+
+      if (res.sent) {
+        setStatusMsg(
+          actionLabel
+            ? `${actionLabel} Sign-in invitation email sent to ${toEmail}.`
+            : `Sign-in invitation email sent to ${toEmail}.`
+        );
+      } else {
+        setInviteFallback({
+          ...res,
+          actionLabel:
+            actionLabel || `Ready to send sign-in invite to ${toEmail}.`,
+        });
+        if (actionLabel) {
+          setStatusMsg(actionLabel);
+        }
+      }
+      return res;
+    } finally {
+      setSendingInviteKey("");
+    }
+  };
+
+  const handleApproveRequest = async (req) => {
+    const selectedTarget =
+      requestSchoolDrafts[req.id] !== undefined
+        ? requestSchoolDrafts[req.id]
+        : getDefaultSchoolTargetForRequest(req);
+
+    setProcessingReqId(req.id);
+    setStatusMsg("");
+    setInviteFallback(null);
+    try {
+      let assignedWorkspaceId = selectedTarget;
+      let assignedSchoolName = "";
+
+      if (selectedTarget === "__CREATE_NEW__") {
+        const created = await adminCreateWorkspace(
+          {
+            name: req.schoolName,
+            schoolName: "Menifee Union School District",
+            teacherEmail: req.email,
+            teacherName: req.fullName,
+            adminUid: currentUser?.uid || "demo-admin",
+          },
+          demoMode
+        );
+        assignedWorkspaceId = created.id;
+        assignedSchoolName = created.name;
+      } else {
+        const targetWs = workspaces.find((w) => w.id === selectedTarget);
+        if (!targetWs) {
+          throw new Error("Please choose a valid school or Create New School.");
+        }
+        await adminAddTeacherToWorkspace(
+          targetWs.id,
+          req.email,
+          users,
+          demoMode,
+          req.fullName
+        );
+        assignedWorkspaceId = targetWs.id;
+        assignedSchoolName = targetWs.name;
+      }
+
+      await adminUpdateAccountRequest(
+        req.id,
+        {
+          status: "approved",
+          assignedWorkspaceId,
+          assignedSchoolName,
+        },
+        demoMode
+      );
+
+      await triggerInviteEmail({
+        toEmail: req.email,
+        teacherName: req.fullName,
+        schoolName: assignedSchoolName,
+        actionLabel: `Approved ${req.fullName} (${req.email}) for "${assignedSchoolName}".`,
+      });
+    } catch (err) {
+      alert("Could not approve request: " + err.message);
+    } finally {
+      setProcessingReqId("");
+    }
+  };
+
+  const handleDeclineRequest = async (req) => {
+    if (!confirm(`Decline account request from ${req.fullName} (${req.email})?`)) {
+      return;
+    }
+    setProcessingReqId(req.id);
+    setStatusMsg("");
+    try {
+      await adminUpdateAccountRequest(req.id, { status: "declined" }, demoMode);
+      setStatusMsg(`Declined request from ${req.email}.`);
+    } catch (err) {
+      alert("Could not decline request: " + err.message);
+    } finally {
+      setProcessingReqId("");
+    }
+  };
 
   const handleCreateWorkspace = async (e) => {
     e.preventDefault();
     if (!newWsName.trim()) return;
     setCreatingWs(true);
     setStatusMsg("");
+    setInviteFallback(null);
     try {
+      const cleanEmail = newWsEmail.trim().toLowerCase();
       const created = await adminCreateWorkspace(
         {
           name: newWsName.trim(),
           schoolName: newWsSchool.trim(),
-          teacherEmail: newWsEmail.trim(),
+          teacherEmail: cleanEmail,
           adminUid: currentUser?.uid || "demo-admin",
         },
         demoMode
       );
       setNewWsName("");
       setNewWsEmail("");
-      setStatusMsg(`Created workspace "${created.name}".`);
+
+      if (cleanEmail) {
+        await triggerInviteEmail({
+          toEmail: cleanEmail,
+          schoolName: created.name,
+          actionLabel: `Created school "${created.name}" and added ${cleanEmail}.`,
+        });
+      } else {
+        setStatusMsg(`Created school "${created.name}".`);
+      }
     } catch (err) {
-      alert("Could not create workspace: " + err.message);
+      alert("Could not create school: " + err.message);
     } finally {
       setCreatingWs(false);
     }
   };
 
-  const handleAddTeacher = async (e, wsId) => {
+  const handleAddTeacher = async (e, ws) => {
     e.preventDefault();
-    const rawEmail = (addEmailDrafts[wsId] || "").trim();
+    const rawEmail = (addEmailDrafts[ws.id] || "").trim().toLowerCase();
+    const rawName = (addNameDrafts[ws.id] || "").trim();
     if (!rawEmail) return;
+    setAddingWsId(ws.id);
     setStatusMsg("");
+    setInviteFallback(null);
     try {
-      await adminAddTeacherToWorkspace(wsId, rawEmail, users, demoMode);
-      setAddEmailDrafts((prev) => ({ ...prev, [wsId]: "" }));
-      setStatusMsg(`Added ${rawEmail} to workspace.`);
+      await adminAddTeacherToWorkspace(
+        ws.id,
+        rawEmail,
+        users,
+        demoMode,
+        rawName
+      );
+      setAddEmailDrafts((prev) => ({ ...prev, [ws.id]: "" }));
+      setAddNameDrafts((prev) => ({ ...prev, [ws.id]: "" }));
+      await triggerInviteEmail({
+        toEmail: rawEmail,
+        teacherName: rawName,
+        schoolName: ws.name,
+        actionLabel: `Added ${rawEmail} to "${ws.name}".`,
+      });
     } catch (err) {
       alert("Could not add teacher: " + err.message);
+    } finally {
+      setAddingWsId("");
     }
   };
 
@@ -141,44 +356,32 @@ export default function SuperAdminPanel({
       <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-            Super Admin Database Console • ddprophoto@gmail.com
+            Super Admin Console • ddprophoto@gmail.com
           </span>
           <h2 className="text-lg font-extrabold mt-0.5">
-            School Accounts &amp; Teacher Management
+            School Accounts, Approvals &amp; Teacher Invites
           </h2>
           <p className="text-xs text-slate-300 mt-0.5">
-            Create school accounts, assign multiple PE teachers to each school so they can manage their own rosters and share students, or open any school account to support teachers directly.
+            Approve teacher account requests, create school accounts, and add teachers by their School Google Email so they receive a sign-in invite.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <div className="bg-white/10 rounded-xl px-3.5 py-2 text-left">
-            <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
-              Email Signup Invite Code
-            </div>
-            <div className="flex items-center gap-2 mt-0.5">
-              <span className="font-mono font-extrabold text-sm">
-                {(
-                  import.meta.env?.VITE_TEACHER_INVITE_CODE || "MENIFEE-FIT-2026"
-                )
-                  .trim()
-                  .toUpperCase()}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const code = (
-                    import.meta.env?.VITE_TEACHER_INVITE_CODE ||
-                    "MENIFEE-FIT-2026"
-                  )
-                    .trim()
-                    .toUpperCase();
-                  navigator.clipboard.writeText(code);
-                  setStatusMsg(`Copied signup invite code: ${code}`);
-                }}
-                className="text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded font-bold"
-              >
-                Copy
-              </button>
+          <div
+            className={`rounded-xl px-3.5 py-2 text-center ${
+              pendingRequests.length > 0
+                ? "bg-amber-400 text-slate-950"
+                : "bg-white/10 text-white"
+            }`}
+          >
+            <div className="text-lg font-extrabold">{pendingRequests.length}</div>
+            <div
+              className={
+                pendingRequests.length > 0
+                  ? "text-slate-900 font-bold"
+                  : "text-slate-300"
+              }
+            >
+              Pending Requests
             </div>
           </div>
           <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
@@ -194,9 +397,224 @@ export default function SuperAdminPanel({
 
       {statusMsg && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-xs font-semibold">
-          {statusMsg}
+          ✓ {statusMsg}
         </div>
       )}
+
+      {/* 1-Click Invite Fallback Banner (shown when automatic SMTP/Resend isn't configured on Vercel yet) */}
+      {inviteFallback?.draft && (
+        <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-sky-950">
+                Send Sign-In Email to {inviteFallback.draft.toEmail}
+              </div>
+              <p className="text-xs text-sky-900 leading-relaxed">
+                {inviteFallback.error
+                  ? `Automatic email failed (${inviteFallback.error}). Send the invite manually below:`
+                  : "Automatic email delivery isn't configured in Vercel yet—send the pre-filled Google sign-in invite with one click below:"}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInviteFallback(null)}
+              className="text-xs font-bold text-sky-800 hover:underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={inviteFallback.draft.gmailComposeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
+            >
+              Open Pre-Filled Invite in Gmail
+            </a>
+            <a
+              href={inviteFallback.draft.mailtoUrl}
+              className="px-3.5 py-2 rounded-xl border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 text-xs font-bold"
+            >
+              Open in Mail App
+            </a>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(inviteFallback.draft.body);
+                setStatusMsg(
+                  `Copied invite message for ${inviteFallback.draft.toEmail} to clipboard.`
+                );
+              }}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
+            >
+              Copy Invite Message
+            </button>
+          </div>
+
+          <p className="text-[11px] text-sky-800">
+            <strong>Tip for automatic sending:</strong> Add{" "}
+            <code className="bg-sky-100 px-1 rounded">GMAIL_USER</code> &amp;{" "}
+            <code className="bg-sky-100 px-1 rounded">GMAIL_APP_PASSWORD</code>{" "}
+            (or <code className="bg-sky-100 px-1 rounded">RESEND_API_KEY</code>)
+            in Vercel → Project Settings → Environment Variables, then redeploy.
+          </p>
+        </div>
+      )}
+
+      {/* Pending Teacher Account Requests */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span>Teacher Account Requests</span>
+              {pendingRequests.length > 0 && (
+                <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                  {pendingRequests.length} Pending
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Approve requests to assign the teacher to an existing school (or create a new school) and send their Google sign-in invite.
+            </p>
+          </div>
+          {pastRequests.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowPastRequests((v) => !v)}
+              className="text-xs font-semibold text-sky-700 hover:underline"
+            >
+              {showPastRequests
+                ? "Hide Reviewed Requests"
+                : `Show Reviewed (${pastRequests.length})`}
+            </button>
+          )}
+        </div>
+
+        {pendingRequests.length === 0 ? (
+          <div className="p-5 text-center text-xs text-slate-500">
+            No pending teacher account requests right now.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {pendingRequests.map((req) => {
+              const selectedTarget =
+                requestSchoolDrafts[req.id] !== undefined
+                  ? requestSchoolDrafts[req.id]
+                  : getDefaultSchoolTargetForRequest(req);
+              const isBusy = processingReqId === req.id;
+
+              return (
+                <div
+                  key={req.id}
+                  className="p-4 bg-amber-50/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">
+                        {req.fullName}
+                      </span>
+                      <span className="text-xs font-mono text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                        {req.email}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      Requested School:{" "}
+                      <strong className="text-slate-800">{req.schoolName}</strong>
+                      {req.createdAt ? ` • ${formatTimestamp(req.createdAt)}` : ""}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Assign school for ${req.fullName}`}
+                      value={selectedTarget}
+                      disabled={isBusy}
+                      onChange={(e) =>
+                        setRequestSchoolDrafts((prev) => ({
+                          ...prev,
+                          [req.id]: e.target.value,
+                        }))
+                      }
+                      className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold max-w-[260px]"
+                    >
+                      <option value="__CREATE_NEW__">
+                        + Create New School: {req.schoolName}
+                      </option>
+                      {workspaces.map((ws) => (
+                        <option key={ws.id} value={ws.id}>
+                          Assign to: {ws.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleApproveRequest(req)}
+                      className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold"
+                    >
+                      {isBusy ? "Approving..." : "Approve & Send Invite"}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleDeclineRequest(req)}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50"
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {showPastRequests && pastRequests.length > 0 && (
+          <div className="border-t border-slate-200 bg-slate-50 divide-y divide-slate-200">
+            <div className="px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Reviewed Requests ({pastRequests.length})
+            </div>
+            {pastRequests.map((req) => (
+              <div
+                key={req.id}
+                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-slate-800">
+                    {req.fullName}
+                  </span>{" "}
+                  <span className="text-slate-500">({req.email})</span> —{" "}
+                  <span className="text-slate-600">
+                    {req.assignedSchoolName || req.schoolName}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                      req.status === "approved"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-slate-200 text-slate-700"
+                    }`}
+                  >
+                    {req.status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => adminDeleteAccountRequest(req.id, demoMode)}
+                    className="text-[11px] text-slate-500 hover:text-red-600 font-semibold"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Create New School Account */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
@@ -215,10 +633,7 @@ export default function SuperAdminPanel({
               type="text"
               required
               value={newWsName}
-              onChange={(e) => {
-                setNewWsName(e.target.value);
-                setNewWsSchool(e.target.value);
-              }}
+              onChange={(e) => setNewWsName(e.target.value)}
               placeholder="e.g., Hans Christensen Middle School"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
@@ -237,7 +652,7 @@ export default function SuperAdminPanel({
           </div>
           <div className="sm:col-span-3">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              First Teacher Email (Optional)
+              First Teacher Google Email (Optional)
             </label>
             <input
               type="email"
@@ -320,7 +735,7 @@ export default function SuperAdminPanel({
                         )}
                       </div>
                       <div className="text-xs text-slate-500">
-                        {ws.schoolName || "No school set"} • Join Code:{" "}
+                        {ws.schoolName || "No district set"} • Join Code:{" "}
                         <span className="font-mono font-bold text-slate-700">
                           {ws.joinCode || "—"}
                         </span>
@@ -341,7 +756,7 @@ export default function SuperAdminPanel({
                       onClick={() => {
                         if (
                           confirm(
-                            `Delete workspace "${ws.name}"? This removes the workspace entry from the database.`
+                            `Delete school "${ws.name}"? This removes the school entry from the database.`
                           )
                         ) {
                           adminDeleteWorkspace(ws.id, demoMode);
@@ -358,26 +773,30 @@ export default function SuperAdminPanel({
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Assigned Teachers ({teacherUids.length} active •{" "}
-                    {pendingEmails.length} pending)
+                    {pendingEmails.length} invited)
                   </div>
 
                   <div className="space-y-1.5">
                     {teacherUids.map((uid) => {
-                      const label =
+                      const emailLabel =
                         ws.teacherEmails?.[uid] ||
                         users.find((u) => u.uid === uid)?.email ||
                         uid;
+                      const nameLabel =
+                        ws.teacherNames?.[uid] ||
+                        users.find((u) => u.uid === uid)?.displayName ||
+                        "";
                       const isSuspended = suspendedUids.includes(uid);
-                      const isSelfAdmin = isSuperAdminEmail(label);
+                      const isSelfAdmin = isSuperAdminEmail(emailLabel);
 
                       return (
                         <div
                           key={uid}
                           className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs"
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-slate-800">
-                              {label}
+                              {nameLabel ? `${nameLabel} (${emailLabel})` : emailLabel}
                             </span>
                             {isSelfAdmin && (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
@@ -394,7 +813,7 @@ export default function SuperAdminPanel({
                             <div className="flex flex-wrap items-center gap-2">
                               {workspaces.length > 1 && (
                                 <select
-                                  aria-label={`Move ${label} to another school`}
+                                  aria-label={`Move ${emailLabel} to another school`}
                                   value=""
                                   disabled={movingKey === uid}
                                   onChange={(e) => {
@@ -448,7 +867,7 @@ export default function SuperAdminPanel({
                                 onClick={() => {
                                   if (
                                     confirm(
-                                      `Remove ${label} from "${ws.name}"?`
+                                      `Remove ${emailLabel} from "${ws.name}"?`
                                     )
                                   ) {
                                     adminRemoveTeacherFromWorkspace(
@@ -468,67 +887,88 @@ export default function SuperAdminPanel({
                       );
                     })}
 
-                    {pendingEmails.map((pEmail) => (
-                      <div
-                        key={pEmail}
-                        className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
-                      >
-                        <div>
-                          <span className="font-semibold text-amber-900">
-                            {pEmail}
-                          </span>{" "}
-                          <span className="text-[10px] text-amber-700">
-                            (Pre-assigned — will auto-link on first sign-in)
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {workspaces.length > 1 && (
-                            <select
-                              aria-label={`Move ${pEmail} to another school`}
-                              value=""
-                              disabled={movingKey === pEmail}
-                              onChange={(e) => {
-                                const nextSchoolId = e.target.value;
-                                if (!nextSchoolId) return;
-                                handleMoveTeacher({
-                                  email: pEmail,
-                                  fromWorkspaceIds: [ws.id],
-                                  toWorkspaceId: nextSchoolId,
-                                });
-                              }}
-                              className="border border-amber-300 rounded-md px-2 py-0.5 text-[11px] bg-white text-slate-700 font-semibold"
+                    {pendingEmails.map((pEmail) => {
+                      const pName =
+                        ws.pendingTeacherNames?.[emailMapKey(pEmail)] || "";
+                      const inviteKey = `${pEmail}:${ws.name}`;
+                      const isSending = sendingInviteKey === inviteKey;
+
+                      return (
+                        <div
+                          key={pEmail}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
+                        >
+                          <div>
+                            <span className="font-semibold text-amber-900">
+                              {pName ? `${pName} (${pEmail})` : pEmail}
+                            </span>{" "}
+                            <span className="text-[10px] text-amber-700">
+                              (Invited — will auto-link on first Google sign-in)
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={() =>
+                                triggerInviteEmail({
+                                  toEmail: pEmail,
+                                  teacherName: pName,
+                                  schoolName: ws.name,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-md bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-bold disabled:opacity-50"
                             >
-                              <option value="">Move to school...</option>
-                              {workspaces
-                                .filter((other) => other.id !== ws.id)
-                                .map((other) => (
-                                  <option key={other.id} value={other.id}>
-                                    {other.name}
-                                  </option>
-                                ))}
-                            </select>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminRemoveTeacherFromWorkspace(
-                                ws.id,
-                                { pendingEmail: pEmail },
-                                demoMode
-                              )
-                            }
-                            className="text-xs font-semibold text-red-600 hover:underline"
-                          >
-                            Remove
-                          </button>
+                              {isSending ? "Sending..." : "Send Sign-In Email"}
+                            </button>
+                            {workspaces.length > 1 && (
+                              <select
+                                aria-label={`Move ${pEmail} to another school`}
+                                value=""
+                                disabled={movingKey === pEmail}
+                                onChange={(e) => {
+                                  const nextSchoolId = e.target.value;
+                                  if (!nextSchoolId) return;
+                                  handleMoveTeacher({
+                                    email: pEmail,
+                                    fromWorkspaceIds: [ws.id],
+                                    toWorkspaceId: nextSchoolId,
+                                  });
+                                }}
+                                className="border border-amber-300 rounded-md px-2 py-0.5 text-[11px] bg-white text-slate-700 font-semibold"
+                              >
+                                <option value="">Move to school...</option>
+                                {workspaces
+                                  .filter((other) => other.id !== ws.id)
+                                  .map((other) => (
+                                    <option key={other.id} value={other.id}>
+                                      {other.name}
+                                    </option>
+                                  ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminRemoveTeacherFromWorkspace(
+                                  ws.id,
+                                  { pendingEmail: pEmail },
+                                  demoMode
+                                )
+                              }
+                              className="text-xs font-semibold text-red-600 hover:underline"
+                            >
+                              Remove
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Add Teacher to Workspace */}
                   <form
-                    onSubmit={(e) => handleAddTeacher(e, ws.id)}
+                    onSubmit={(e) => handleAddTeacher(e, ws)}
                     className="flex flex-wrap gap-2 pt-1"
                   >
                     <input
@@ -541,14 +981,29 @@ export default function SuperAdminPanel({
                           [ws.id]: e.target.value,
                         }))
                       }
-                      placeholder="Add teacher email to this workspace..."
-                      className="flex-1 min-w-[200px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                      placeholder="Teacher's School Google Email (e.g., name@menifeeusd.org)"
+                      className="flex-1 min-w-[220px] border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={addNameDrafts[ws.id] || ""}
+                      onChange={(e) =>
+                        setAddNameDrafts((prev) => ({
+                          ...prev,
+                          [ws.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Teacher Name (optional)"
+                      className="w-44 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
                     />
                     <button
                       type="submit"
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                      disabled={addingWsId === ws.id}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold"
                     >
-                      + Add User
+                      {addingWsId === ws.id
+                        ? "Adding..."
+                        : "+ Add & Email Invite"}
                     </button>
                   </form>
                 </div>
@@ -565,13 +1020,13 @@ export default function SuperAdminPanel({
             Registered Users Directory ({users.length})
           </h3>
           <p className="text-xs text-slate-500">
-            Disable or re-enable any user account across Menifee-Fit.
+            Users appear automatically after their first Google sign-in. Reassign schools or disable/re-enable accounts below.
           </p>
         </div>
 
         {users.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-500">
-            Users will appear here automatically as teachers sign in.
+            Users will appear here automatically once teachers sign in with Google.
           </div>
         ) : (
           <div className="overflow-x-auto">

@@ -7,12 +7,17 @@ import {
   persistentMultipleTabManager,
 } from "firebase/firestore";
 
-// Use the Vercel same-origin auth proxy when hosted on menifee-fit.vercel.app
-// so iOS Safari, Firefox on iPhone, and Home Screen PWAs aren't blocked by ITP
+// Use the Vercel same-origin auth proxy when hosted on production domains
+// so iOS Safari, Chrome/Firefox on iPhone, and Home Screen PWAs aren't blocked by ITP.
+const SAME_ORIGIN_AUTH_HOSTS = new Set([
+  "menifee-fit.crosstechnow.com",
+  "menifee-fit.vercel.app",
+]);
+
 const resolvedAuthDomain =
   typeof window !== "undefined" &&
-  window.location.hostname === "menifee-fit.vercel.app"
-    ? "menifee-fit.vercel.app"
+  SAME_ORIGIN_AUTH_HOSTS.has(window.location.hostname)
+    ? window.location.hostname
     : import.meta.env.VITE_FIREBASE_AUTH_DOMAIN;
 
 const firebaseConfig = {

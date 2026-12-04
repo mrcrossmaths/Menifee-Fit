@@ -30,6 +30,13 @@ import {
 const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v3";
 const demoListeners = new Set();
 
+export function emailMapKey(email) {
+  return String(email || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[.#$/[\]]/g, "_");
+}
+
 function notifyDemoListeners() {
   demoListeners.forEach((fn) => {
     try {
@@ -439,6 +446,16 @@ function createInitialDemoState() {
       [ws1Id]: [],
       [ws2Id]: [],
     },
+    accountRequests: [
+      {
+        id: "demo-req-1",
+        fullName: "Coach Rivera",
+        schoolName: "Menifee Valley Middle School",
+        email: "crivera@menifeeusd.org",
+        status: "pending",
+        createdAt: Date.now() - 3600000 * 2,
+      },
+    ],
   };
 }
 
@@ -558,14 +575,22 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     if (!pendingSnap.empty) {
       const d = pendingSnap.docs[0];
       const data = d.data() || {};
+      const key = emailMapKey(cleanEmail);
+      const pendingName = data?.pendingTeacherNames?.[key] || "";
       const preferredName =
-        user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
-      await updateDoc(doc(db, "workspaces", d.id), {
+        user.displayName ||
+        pendingName ||
+        (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
+      const updatePayload = {
         teacherUids: arrayUnion(user.uid),
         pendingTeacherEmails: arrayRemove(cleanEmail),
         [`teacherEmails.${user.uid}`]: cleanEmail,
         [`teacherNames.${user.uid}`]: preferredName,
-      });
+      };
+      if (pendingName) {
+        updatePayload[`pendingTeacherNames.${key}`] = deleteField();
+      }
+      await updateDoc(doc(db, "workspaces", d.id), updatePayload);
       return {
         id: d.id,
         ...data,
@@ -707,10 +732,11 @@ export function subscribeAllUsers(callback, demoMode = false) {
 }
 
 export async function adminCreateWorkspace(
-  { name, schoolName, teacherEmail, adminUid },
+  { name, schoolName, teacherEmail, teacherName = "", adminUid },
   demoMode = false
 ) {
   const cleanEmail = String(teacherEmail || "").trim().toLowerCase();
+  const cleanTeacherName = String(teacherName || "").trim();
   const payload = {
     name: String(name || "").trim() || "New PE Workspace",
     schoolName: String(schoolName || "").trim() || "Menifee Union School District",
@@ -718,7 +744,12 @@ export async function adminCreateWorkspace(
     teacherUids: [],
     suspendedUids: [],
     teacherEmails: {},
+    teacherNames: {},
     pendingTeacherEmails: cleanEmail ? [cleanEmail] : [],
+    pendingTeacherNames:
+      cleanEmail && cleanTeacherName
+        ? { [emailMapKey(cleanEmail)]: cleanTeacherName }
+        : {},
     joinCode: generateJoinCode(),
     themeColor: "#0f4c81",
     logoDataUrl: "",
@@ -756,10 +787,14 @@ export async function adminCreateWorkspace(
     );
     if (!userSnap.empty) {
       const u = userSnap.docs[0].data();
+      const resolvedName =
+        cleanTeacherName || u.displayName || cleanEmail.split("@")[0] || "PE Teacher";
       payload.teacherUids = [u.uid];
       payload.ownerUid = u.uid;
       payload.teacherEmails = { [u.uid]: cleanEmail };
+      payload.teacherNames = { [u.uid]: resolvedName };
       payload.pendingTeacherEmails = [];
+      payload.pendingTeacherNames = {};
     }
   }
 
@@ -784,12 +819,14 @@ export async function adminAddTeacherToWorkspace(
   workspaceId,
   rawEmail,
   allUsers = [],
-  demoMode = false
+  demoMode = false,
+  teacherName = ""
 ) {
   const cleanEmail = String(rawEmail || "").trim().toLowerCase();
+  const cleanName = String(teacherName || "").trim();
   if (!cleanEmail) throw new Error("Enter a valid teacher email address.");
 
-  const matchedUser = (allUsers || []).find(
+  let matchedUser = (allUsers || []).find(
     (u) => String(u.email || "").trim().toLowerCase() === cleanEmail
   );
 
@@ -807,35 +844,70 @@ export async function adminAddTeacherToWorkspace(
             ...w.teacherEmails,
             [matchedUser.uid]: cleanEmail,
           },
+          teacherNames: {
+            ...w.teacherNames,
+            [matchedUser.uid]:
+              cleanName ||
+              matchedUser.displayName ||
+              cleanEmail.split("@")[0] ||
+              "PE Teacher",
+          },
+          pendingTeacherEmails: (w.pendingTeacherEmails || []).filter(
+            (e) => e !== cleanEmail
+          ),
           suspendedUids: (w.suspendedUids || []).filter(
             (id) => id !== matchedUser.uid
           ),
         };
       }
+      const nextPendingNames = { ...w.pendingTeacherNames };
+      if (cleanName) nextPendingNames[emailMapKey(cleanEmail)] = cleanName;
       return {
         ...w,
         pendingTeacherEmails: Array.from(
           new Set([...(w.pendingTeacherEmails || []), cleanEmail])
         ),
+        pendingTeacherNames: nextPendingNames,
       };
     });
     writeDemoState(state);
     return;
   }
 
+  // Also check Firestore directly in case users list hasn't refreshed yet
+  if (!matchedUser?.uid) {
+    const userSnap = await getDocs(
+      query(collection(db, "users"), where("email", "==", cleanEmail))
+    );
+    if (!userSnap.empty) {
+      matchedUser = userSnap.docs[0].data();
+    }
+  }
+
+  const key = emailMapKey(cleanEmail);
+
   if (matchedUser?.uid) {
+    const resolvedName =
+      cleanName ||
+      matchedUser.displayName ||
+      cleanEmail.split("@")[0] ||
+      "PE Teacher";
     await updateDoc(doc(db, "workspaces", workspaceId), {
       teacherUids: arrayUnion(matchedUser.uid),
       suspendedUids: arrayRemove(matchedUser.uid),
+      pendingTeacherEmails: arrayRemove(cleanEmail),
+      [`pendingTeacherNames.${key}`]: deleteField(),
       [`teacherEmails.${matchedUser.uid}`]: cleanEmail,
-      ...(matchedUser.displayName
-        ? { [`teacherNames.${matchedUser.uid}`]: matchedUser.displayName }
-        : {}),
+      [`teacherNames.${matchedUser.uid}`]: resolvedName,
     });
   } else {
-    await updateDoc(doc(db, "workspaces", workspaceId), {
+    const patch = {
       pendingTeacherEmails: arrayUnion(cleanEmail),
-    });
+    };
+    if (cleanName) {
+      patch[`pendingTeacherNames.${key}`] = cleanName;
+    }
+    await updateDoc(doc(db, "workspaces", workspaceId), patch);
   }
 }
 
@@ -982,9 +1054,11 @@ export async function adminRemoveTeacherFromWorkspace(
     patch.teacherUids = arrayRemove(uid);
     patch.suspendedUids = arrayRemove(uid);
     patch[`teacherEmails.${uid}`] = deleteField();
+    patch[`teacherNames.${uid}`] = deleteField();
   }
   if (pendingEmail) {
     patch.pendingTeacherEmails = arrayRemove(pendingEmail);
+    patch[`pendingTeacherNames.${emailMapKey(pendingEmail)}`] = deleteField();
   }
   await updateDoc(doc(db, "workspaces", workspaceId), patch);
 }
@@ -1043,6 +1117,104 @@ export async function adminDeleteWorkspace(workspaceId, demoMode = false) {
     return;
   }
   await deleteDoc(doc(db, "workspaces", workspaceId));
+}
+
+// ---------- Account Request Operations ----------
+
+export async function submitAccountRequest(
+  { fullName, schoolName, email },
+  demoMode = false
+) {
+  const cleanName = String(fullName || "").trim();
+  const cleanSchool = String(schoolName || "").trim();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+
+  if (!cleanName) throw new Error("Please enter your full name.");
+  if (!cleanSchool) throw new Error("Please enter your school name.");
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    throw new Error("Please enter a valid school Google email address.");
+  }
+
+  const payload = {
+    fullName: cleanName,
+    schoolName: cleanSchool,
+    email: cleanEmail,
+    status: "pending",
+  };
+
+  if (demoMode) {
+    const state = readDemoState();
+    const created = {
+      id: generateId("req"),
+      ...payload,
+      createdAt: Date.now(),
+    };
+    state.accountRequests = [created, ...(state.accountRequests || [])];
+    writeDemoState(state);
+    return created;
+  }
+
+  const ref = await addDoc(collection(db, "accountRequests"), {
+    ...payload,
+    createdAt: serverTimestamp(),
+  });
+  return { id: ref.id, ...payload };
+}
+
+export function subscribeAccountRequests(callback, demoMode = false) {
+  if (demoMode) {
+    const emit = () => callback([...(readDemoState().accountRequests || [])]);
+    emit();
+    demoListeners.add(emit);
+    return () => demoListeners.delete(emit);
+  }
+
+  const q = query(
+    collection(db, "accountRequests"),
+    orderBy("createdAt", "desc")
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+      callback(list);
+    },
+    (err) => {
+      console.error("Failed subscribing to accountRequests:", err);
+      callback([]);
+    }
+  );
+}
+
+export async function adminUpdateAccountRequest(
+  requestId,
+  patch,
+  demoMode = false
+) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.accountRequests = (state.accountRequests || []).map((r) =>
+      r.id === requestId ? { ...r, ...patch, reviewedAt: Date.now() } : r
+    );
+    writeDemoState(state);
+    return;
+  }
+  await updateDoc(doc(db, "accountRequests", requestId), {
+    ...patch,
+    reviewedAt: serverTimestamp(),
+  });
+}
+
+export async function adminDeleteAccountRequest(requestId, demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.accountRequests = (state.accountRequests || []).filter(
+      (r) => r.id !== requestId
+    );
+    writeDemoState(state);
+    return;
+  }
+  await deleteDoc(doc(db, "accountRequests", requestId));
 }
 
 // ---------- School Years Operations ----------

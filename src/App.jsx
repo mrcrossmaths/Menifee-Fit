@@ -4,9 +4,6 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
 } from "firebase/auth";
@@ -15,6 +12,7 @@ import {
   ensureTeacherWorkspace,
   joinWorkspaceByCode,
   resetDemoState,
+  submitAccountRequest,
   subscribeActivities,
   subscribeSchoolYears,
   subscribeStudents,
@@ -36,11 +34,37 @@ import ReportsView from "./components/ReportsView";
 import SuperAdminPanel from "./components/SuperAdminPanel";
 import BatchReportViewer from "./components/BatchReportViewer";
 
-const TEACHER_INVITE_CODE = (
-  import.meta.env?.VITE_TEACHER_INVITE_CODE || "MENIFEE-FIT-2026"
-)
-  .trim()
-  .toUpperCase();
+const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending_ts";
+const REDIRECT_PENDING_TTL_MS = 5 * 60 * 1000;
+
+// Module-level singleton so React StrictMode double-mount doesn't drop redirect results
+let pendingRedirectResultPromise = null;
+function getInitialRedirectResult(authInstance) {
+  if (!pendingRedirectResultPromise && authInstance) {
+    pendingRedirectResultPromise = getRedirectResult(authInstance);
+  }
+  return pendingRedirectResultPromise;
+}
+
+function formatGoogleAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/popup-closed-by-user") return "";
+  if (code === "auth/unauthorized-domain") {
+    const host =
+      typeof window !== "undefined" ? window.location.hostname : "this domain";
+    return `This domain (${host}) is not authorized in Firebase Authentication yet. Ask the administrator to add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === "auth/internal-error") {
+    return "Your browser blocked Google Sign-In (Tracking Protection or popup blocker). Disable Tracking Protection for this site or open Menifee-Fit in Safari or Chrome.";
+  }
+  if (code === "auth/popup-blocked") {
+    return "Popups are blocked in your browser. Please allow popups for this site and tap Sign in with Google again.";
+  }
+  if (code === "auth/network-request-failed") {
+    return "Network error while signing in with Google. Check your internet connection and try again.";
+  }
+  return err?.message || "Could not complete Google Sign-In. Please try again.";
+}
 
 function parseReportQueryParam() {
   const raw = new URLSearchParams(window.location.search).get("report") || "";
@@ -61,16 +85,25 @@ export default function App() {
     parseReportQueryParam()
   );
 
-  // Auth form state
-  const [authMode, setAuthMode] = useState("signin");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [inviteCodeInput, setInviteCodeInput] = useState("");
+  // Auth & Account Request form state
+  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [reqFullName, setReqFullName] = useState("");
+  const [reqSchoolName, setReqSchoolName] = useState("");
+  const [reqEmail, setReqEmail] = useState("");
+  const [reqSubmitting, setReqSubmitting] = useState(false);
+  const [reqError, setReqError] = useState("");
+  const [reqSubmittedInfo, setReqSubmittedInfo] = useState(null);
+
+  const [showGateJoinCode, setShowGateJoinCode] = useState(false);
   const [gateJoinCode, setGateJoinCode] = useState("");
   const [gateError, setGateError] = useState("");
   const [gateJoining, setGateJoining] = useState(false);
+  const [gateReqSchool, setGateReqSchool] = useState("");
+  const [gateReqSubmitting, setGateReqSubmitting] = useState(false);
+  const [gateReqSubmitted, setGateReqSubmitted] = useState(false);
+  const [workspaceReloadKey, setWorkspaceReloadKey] = useState(0);
+
   const [authError, setAuthError] = useState("");
-  const [authMessage, setAuthMessage] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Workspace, School Years, Students & Activities
@@ -103,35 +136,88 @@ export default function App() {
     isSuperAdmin && workspace?.id && ownWorkspaceId && workspace.id !== ownWorkspaceId
   );
 
-const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
-
-  // Listen to Firebase auth & handle Google redirect sign-in result when configured
+  // Listen to Firebase auth & reliably await Google redirect sign-in result
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthLoading(false);
       return;
     }
 
-    const hadPendingRedirect =
-      sessionStorage.getItem(REDIRECT_PENDING_KEY) === "1";
-    if (hadPendingRedirect) {
-      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-      getRedirectResult(auth).catch((err) => {
-        if (err?.code && err.code !== "auth/popup-closed-by-user") {
-          setAuthError(
-            err.code === "auth/internal-error"
-              ? "Firefox on iPhone is blocking Google Sign-In via Enhanced Tracking Protection (shield icon in the address bar). Turn off Tracking Protection for this site, open in Safari, or sign in with Email & Password below."
-              : err.message
-          );
+    let mounted = true;
+    let authStateReady = false;
+    let redirectReady = false;
+    let latestUser = auth.currentUser || null;
+    let hadRedirectError = false;
+
+    const readPendingRedirectFlag = () => {
+      try {
+        const raw = localStorage.getItem(REDIRECT_PENDING_KEY);
+        if (!raw) return false;
+        const ts = Number(raw);
+        return Number.isFinite(ts) && Date.now() - ts < REDIRECT_PENDING_TTL_MS;
+      } catch {
+        return false;
+      }
+    };
+
+    const clearPendingRedirectFlag = () => {
+      try {
+        localStorage.removeItem(REDIRECT_PENDING_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    const hadPendingRedirect = readPendingRedirectFlag();
+
+    const maybeFinishLoading = () => {
+      if (!mounted || !authStateReady || !redirectReady) return;
+      if (hadPendingRedirect && !latestUser && !hadRedirectError) {
+        clearPendingRedirectFlag();
+        setAuthError(
+          "Google Sign-In did not complete. Your browser may be blocking sign-in cookies or popups—please tap Sign in with Google again, turn off Tracking Protection for this site, or try Safari / Chrome."
+        );
+      } else if (latestUser) {
+        clearPendingRedirectFlag();
+      }
+      setAuthLoading(false);
+    };
+
+    getInitialRedirectResult(auth)
+      .then((result) => {
+        if (!mounted) return;
+        if (result?.user) {
+          latestUser = result.user;
+          setUser(result.user);
+          clearPendingRedirectFlag();
         }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        clearPendingRedirectFlag();
+        const msg = formatGoogleAuthError(err);
+        if (msg) {
+          hadRedirectError = true;
+          setAuthError(msg);
+        }
+      })
+      .finally(() => {
+        redirectReady = true;
+        maybeFinishLoading();
       });
-    }
 
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!mounted) return;
+      latestUser = firebaseUser;
       setUser(firebaseUser);
-      setAuthLoading(false);
+      authStateReady = true;
+      maybeFinishLoading();
     });
-    return () => unsub();
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, []);
 
   // Load / create teacher workspace on login or demo mode
@@ -179,7 +265,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
     return () => {
       active = false;
     };
-  }, [user, demoMode]);
+  }, [user, demoMode, workspaceReloadKey]);
 
   // Subscribe to workspace doc updates
   useEffect(() => {
@@ -247,10 +333,26 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
     user?.displayName || ""
   );
 
-  // Auth handlers
+  // Auth handlers (Google Sign-In + Request Account)
+  const markPendingRedirect = () => {
+    try {
+      localStorage.setItem(REDIRECT_PENDING_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const clearPendingRedirect = () => {
+    try {
+      localStorage.removeItem(REDIRECT_PENDING_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthError("");
-    setAuthMessage("");
+    setAuthSubmitting(true);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
 
@@ -262,23 +364,25 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
 
     if (isIosThirdPartyOrStandalone) {
       try {
-        sessionStorage.setItem(REDIRECT_PENDING_KEY, "1");
+        markPendingRedirect();
         await signInWithRedirect(auth, provider);
         return;
       } catch (redirectErr) {
-        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-        setAuthError(
-          redirectErr?.code === "auth/internal-error"
-            ? "Firefox on iPhone is blocking Google Sign-In via Enhanced Tracking Protection (tap the shield icon in the address bar to allow this site), or open in Safari / sign in with Email & Password below."
-            : redirectErr.message
-        );
+        clearPendingRedirect();
+        setAuthError(formatGoogleAuthError(redirectErr));
+        setAuthSubmitting(false);
         return;
       }
     }
 
     try {
       await signInWithPopup(auth, provider);
+      clearPendingRedirect();
     } catch (err) {
+      if (err?.code === "auth/popup-closed-by-user") {
+        setAuthSubmitting(false);
+        return;
+      }
       const shouldFallbackToRedirect = [
         "auth/internal-error",
         "auth/popup-blocked",
@@ -289,73 +393,83 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
 
       if (shouldFallbackToRedirect) {
         try {
-          sessionStorage.setItem(REDIRECT_PENDING_KEY, "1");
+          markPendingRedirect();
           await signInWithRedirect(auth, provider);
           return;
         } catch (redirectErr) {
-          sessionStorage.removeItem(REDIRECT_PENDING_KEY);
-          setAuthError(
-            redirectErr?.code === "auth/internal-error"
-              ? "Google Sign-In was blocked by browser tracking protection (tap the shield icon in Firefox), or use Safari / Email & Password below."
-              : redirectErr.message
-          );
-          return;
-        }
-      }
-      setAuthError(err.message);
-    }
-  };
-
-  const handleEmailAuth = async (e) => {
-    e.preventDefault();
-    setAuthError("");
-    setAuthMessage("");
-    setAuthSubmitting(true);
-    try {
-      if (authMode === "signup") {
-        if (inviteCodeInput.trim().toUpperCase() !== TEACHER_INVITE_CODE) {
-          setAuthError(
-            "A valid Invitation / Access Code is required to create a Menifee-Fit account."
-          );
+          clearPendingRedirect();
+          setAuthError(formatGoogleAuthError(redirectErr));
           setAuthSubmitting(false);
           return;
         }
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
-      } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
       }
-    } catch (err) {
-      const msg =
-        err.code === "auth/invalid-credential"
-          ? "Invalid email or password."
-          : err.code === "auth/email-already-in-use"
-          ? "An account with this email already exists. Switch to Sign In."
-          : err.code === "auth/weak-password"
-          ? "Password must be at least 6 characters."
-          : err.message;
-      setAuthError(msg);
+      setAuthError(formatGoogleAuthError(err));
     } finally {
       setAuthSubmitting(false);
     }
   };
 
-  const handleForgotPassword = async () => {
-    setAuthError("");
-    setAuthMessage("");
-    if (!email.trim()) {
-      setAuthError("Enter your email address first to reset your password.");
+  const handleSubmitAccountRequest = async (e) => {
+    e.preventDefault();
+    setReqError("");
+    setReqSubmitting(true);
+    try {
+      const created = await submitAccountRequest(
+        {
+          fullName: reqFullName,
+          schoolName: reqSchoolName,
+          email: reqEmail,
+        },
+        false
+      );
+      setReqSubmittedInfo(created);
+      setReqFullName("");
+      setReqSchoolName("");
+      setReqEmail("");
+    } catch (err) {
+      setReqError(
+        err?.message ||
+          "Could not submit your request. Please check your connection and try again."
+      );
+    } finally {
+      setReqSubmitting(false);
+    }
+  };
+
+  const handleGateRequestAccount = async (e) => {
+    e.preventDefault();
+    setGateError("");
+    if (!gateReqSchool.trim()) {
+      setGateError("Please enter your school name.");
       return;
     }
+    setGateReqSubmitting(true);
     try {
-      await sendPasswordResetEmail(auth, email.trim());
-      setAuthMessage("Password reset email sent. Check your inbox.");
+      await submitAccountRequest(
+        {
+          fullName:
+            user?.displayName ||
+            (user?.email ? user.email.split("@")[0] : "PE Teacher"),
+          schoolName: gateReqSchool.trim(),
+          email: user?.email || "",
+        },
+        false
+      );
+      setGateReqSubmitted(true);
+      setGateReqSchool("");
     } catch (err) {
-      setAuthError(err.message);
+      setGateError(
+        err?.message || "Could not send request. Please try again."
+      );
+    } finally {
+      setGateReqSubmitting(false);
     }
   };
 
   const handleSignOut = async () => {
     setAccountBlockedError("");
+    setGateReqSubmitted(false);
+    setGateError("");
     if (demoMode) {
       setDemoMode(false);
       setWorkspace(null);
@@ -578,114 +692,182 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
               </div>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={handleGoogleSignIn}
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm shadow-xs transition flex items-center justify-center gap-2"
-                >
-                  Sign in with Google
-                </button>
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Sign in with your <strong>School Google Account</strong> once your administrator has added you to your school.
+                  </p>
+
+                  <button
+                    type="button"
+                    disabled={authSubmitting}
+                    onClick={handleGoogleSignIn}
+                    className="w-full py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-900 font-bold text-sm shadow-xs transition flex items-center justify-center gap-2.5"
+                  >
+                    <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                      />
+                    </svg>
+                    <span>
+                      {authSubmitting
+                        ? "Signing in with Google..."
+                        : "Sign in with Google"}
+                    </span>
+                  </button>
+
+                  {authError && (
+                    <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
+                      {authError}
+                    </div>
+                  )}
+                </div>
 
                 <div className="relative flex items-center">
                   <div className="flex-grow border-t border-slate-200" />
                   <span className="px-3 text-xs text-slate-400 font-medium">
-                    or email &amp; password
+                    need an account?
                   </span>
                   <div className="flex-grow border-t border-slate-200" />
                 </div>
 
-                <form onSubmit={handleEmailAuth} className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Teacher Email
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="teacher@menifeeusd.org"
-                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-                    />
+                {reqSubmittedInfo ? (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2.5">
+                    <div className="text-sm font-bold text-emerald-900">
+                      ✓ Account Request Submitted
+                    </div>
+                    <p className="text-xs text-emerald-800 leading-relaxed">
+                      Thanks, <strong>{reqSubmittedInfo.fullName}</strong>! Your request for{" "}
+                      <strong>{reqSubmittedInfo.schoolName}</strong> (
+                      <span className="font-mono">{reqSubmittedInfo.email}</span>) has been sent to the administrator for approval.
+                    </p>
+                    <p className="text-xs text-emerald-800 leading-relaxed">
+                      Please allow <strong>up to 48 hours</strong> for your account to be created. You will receive an email once your account is ready to sign in with Google.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReqSubmittedInfo(null);
+                        setShowRequestForm(false);
+                      }}
+                      className="text-xs font-bold text-emerald-900 underline"
+                    >
+                      Done
+                    </button>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Password
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-                    />
+                ) : !showRequestForm ? (
+                  <div className="space-y-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRequestForm(true);
+                        setReqError("");
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm transition"
+                    >
+                      Request Teacher Account
+                    </button>
+                    <p className="text-[11px] text-slate-500">
+                      Menifee-Fit is invitation-only. Requests are reviewed by your administrator (up to 48 hours).
+                    </p>
                   </div>
+                ) : (
+                  <form
+                    onSubmit={handleSubmitAccountRequest}
+                    className="space-y-3 bg-slate-50 border border-slate-200 rounded-2xl p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Request a Teacher Account
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRequestForm(false);
+                          setReqError("");
+                        }}
+                        className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                      >
+                        Cancel
+                      </button>
+                    </div>
 
-                  {authMode === "signup" && (
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Submit your information below. Please allow{" "}
+                      <strong>up to 48 hours</strong> for your administrator to approve and create your account—you&apos;ll receive an email when you&apos;re ready to sign in with Google.
+                    </p>
+
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Invitation / Access Code *
+                        Full Name *
                       </label>
                       <input
                         type="text"
                         required
-                        value={inviteCodeInput}
-                        onChange={(e) => setInviteCodeInput(e.target.value)}
-                        placeholder="Enter invitation code from administrator"
-                        className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm uppercase font-mono"
+                        value={reqFullName}
+                        onChange={(e) => setReqFullName(e.target.value)}
+                        placeholder="e.g., Coach Martinez"
+                        className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-sm"
                       />
                     </div>
-                  )}
 
-                  {authError && (
-                    <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5">
-                      {authError}
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        School Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={reqSchoolName}
+                        onChange={(e) => setReqSchoolName(e.target.value)}
+                        placeholder="e.g., Menifee Valley Middle School"
+                        className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-sm"
+                      />
                     </div>
-                  )}
-                  {authMessage && (
-                    <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg p-2.5">
-                      {authMessage}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        School Google Email Address *
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        value={reqEmail}
+                        onChange={(e) => setReqEmail(e.target.value)}
+                        placeholder="teacher@menifeeusd.org"
+                        className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-sm"
+                      />
                     </div>
-                  )}
 
-                  <button
-                    type="submit"
-                    disabled={authSubmitting}
-                    className="w-full py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm disabled:opacity-50"
-                  >
-                    {authSubmitting
-                      ? "Please wait..."
-                      : authMode === "signup"
-                      ? "Create Teacher Account"
-                      : "Sign In"}
-                  </button>
-                </form>
+                    {reqError && (
+                      <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5">
+                        {reqError}
+                      </div>
+                    )}
 
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode((m) => (m === "signin" ? "signup" : "signin"));
-                      setAuthError("");
-                      setAuthMessage("");
-                    }}
-                    className="text-sky-700 hover:underline font-semibold"
-                  >
-                    {authMode === "signin"
-                      ? "Need an account? Sign Up"
-                      : "Already have an account? Sign In"}
-                  </button>
-                  {authMode === "signin" && (
                     <button
-                      type="button"
-                      onClick={handleForgotPassword}
-                      className="text-slate-500 hover:underline"
+                      type="submit"
+                      disabled={reqSubmitting}
+                      className="w-full py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm disabled:opacity-50"
                     >
-                      Forgot password?
+                      {reqSubmitting
+                        ? "Submitting Request..."
+                        : "Submit Account Request"}
                     </button>
-                  )}
-                </div>
+                  </form>
+                )}
               </>
             )}
           </div>
@@ -714,38 +896,90 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
 
           <div className="p-6 space-y-4">
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 leading-relaxed">
-              <strong>Menifee-Fit is by invitation only.</strong> Your email is not currently assigned to a school account. Enter your 6-character <strong>School Join Code</strong> below, or ask your administrator (<strong>ddprophoto@gmail.com</strong>) to add your email to your school.
+              <strong>Account pending school assignment.</strong> Your Google email (
+              <strong>{user.email}</strong>) is not linked to a school account yet. If your administrator just added you, click <strong>Check Again</strong> below—otherwise submit your school below so your administrator can approve your account (up to 48 hours).
             </div>
 
-            <form onSubmit={handleGateJoinSchool} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  6-Character School Join Code
-                </label>
+            <button
+              type="button"
+              onClick={() => {
+                setGateError("");
+                setWorkspaceReloadKey((k) => k + 1);
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm"
+            >
+              Check Again
+            </button>
+
+            {gateReqSubmitted ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs text-emerald-900 leading-relaxed">
+                <strong>✓ Request sent!</strong> Your administrator has been notified. Please allow <strong>up to 48 hours</strong> for approval—you&apos;ll receive an email once your account is ready.
+              </div>
+            ) : (
+              <form
+                onSubmit={handleGateRequestAccount}
+                className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5"
+              >
+                <div className="text-xs font-bold text-slate-800">
+                  Request Access for Your School
+                </div>
                 <input
                   type="text"
                   required
-                  value={gateJoinCode}
-                  onChange={(e) => setGateJoinCode(e.target.value)}
-                  placeholder="e.g., MVMS26"
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-mono uppercase tracking-wider"
+                  value={gateReqSchool}
+                  onChange={(e) => setGateReqSchool(e.target.value)}
+                  placeholder="Enter your school name (e.g., Menifee Valley Middle)"
+                  className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs"
                 />
+                <button
+                  type="submit"
+                  disabled={gateReqSubmitting}
+                  className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs"
+                >
+                  {gateReqSubmitting
+                    ? "Sending Request..."
+                    : "Request Admin Approval"}
+                </button>
+              </form>
+            )}
+
+            {gateError && (
+              <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5">
+                {gateError}
               </div>
+            )}
 
-              {gateError && (
-                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5">
-                  {gateError}
-                </div>
-              )}
-
+            <div className="pt-1 border-t border-slate-200 space-y-2">
               <button
-                type="submit"
-                disabled={gateJoining}
-                className="w-full py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white font-bold text-sm"
+                type="button"
+                onClick={() => setShowGateJoinCode((v) => !v)}
+                className="text-xs font-semibold text-sky-700 hover:underline"
               >
-                {gateJoining ? "Verifying Code..." : "Join School"}
+                {showGateJoinCode
+                  ? "Hide School Join Code"
+                  : "Have a 6-character School Join Code?"}
               </button>
-            </form>
+
+              {showGateJoinCode && (
+                <form onSubmit={handleGateJoinSchool} className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={gateJoinCode}
+                    onChange={(e) => setGateJoinCode(e.target.value)}
+                    placeholder="e.g., MVMS26"
+                    className="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono uppercase tracking-wider"
+                  />
+                  <button
+                    type="submit"
+                    disabled={gateJoining}
+                    className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white font-bold text-xs"
+                  >
+                    {gateJoining ? "Joining..." : "Join"}
+                  </button>
+                </form>
+              )}
+            </div>
 
             <button
               type="button"

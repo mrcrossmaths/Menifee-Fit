@@ -7,6 +7,11 @@ function firebaseInitJsonPlugin(env) {
   return {
     name: "emit-firebase-init-json",
     generateBundle() {
+      // On Vercel, /__/firebase/init.json is served dynamically by /api/firebase-init
+      // so authDomain always matches the exact request host (e.g. menifee-fit.crosstechnow.com
+      // or menifee-fit.vercel.app). Only emit a static fallback for non-Vercel builds.
+      if (process.env.VERCEL) return;
+
       const apiKey = env.VITE_FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || "";
       const projectId = env.VITE_FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "";
       if (!apiKey || !projectId) return;
@@ -14,12 +19,9 @@ function firebaseInitJsonPlugin(env) {
       const initPayload = {
         apiKey,
         authDomain:
-          process.env.VERCEL
-            ? process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-              "menifee-fit.vercel.app"
-            : env.VITE_FIREBASE_AUTH_DOMAIN ||
-              process.env.VITE_FIREBASE_AUTH_DOMAIN ||
-              `${projectId}.firebaseapp.com`,
+          env.VITE_FIREBASE_AUTH_DOMAIN ||
+          process.env.VITE_FIREBASE_AUTH_DOMAIN ||
+          `${projectId}.firebaseapp.com`,
         projectId,
         storageBucket:
           env.VITE_FIREBASE_STORAGE_BUCKET ||
@@ -66,7 +68,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
-          navigateFallbackDenylist: [/^\/__\/auth/, /^\/__\/firebase/],
+          navigateFallbackDenylist: [/^\/__\/auth/, /^\/__\/firebase/, /^\/api\//],
         },
       }),
     ],
