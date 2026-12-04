@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isWorkspaceTeacher(workspaceId) {
+      return isSignedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.teacherUids;
+    }
+
+    match /workspaces/{workspaceId} {
+      // Teachers can read workspaces they belong to, or query by joinCode to join a co-teacher workspace
+      allow read: if isSignedIn();
+
+      // Any signed-in teacher can create a new workspace where they are listed in teacherUids
+      allow create: if isSignedIn() &&
+        request.auth.uid in request.resource.data.teacherUids;
+
+      // Teachers on the workspace can update it; another signed-in teacher can add themselves when joining via joinCode
+      allow update: if isSignedIn() && (
+        request.auth.uid in resource.data.teacherUids ||
+        request.auth.uid in request.resource.data.teacherUids
+      );
+
+      allow delete: if isSignedIn() &&
+        request.auth.uid == resource.data.ownerUid;
+
+      match /schoolYears/{yearId} {
+        allow read, write: if isWorkspaceTeacher(workspaceId);
+
+        match /students/{studentId} {
+          allow read, write: if isWorkspaceTeacher(workspaceId);
+        }
+
+        match /activities/{activityId} {
+          allow read, write: if isWorkspaceTeacher(workspaceId);
+        }
+      }
+    }
+  }
+}

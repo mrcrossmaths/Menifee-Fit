@@ -1,0 +1,779 @@
+import { useMemo, useState } from "react";
+import {
+  createActivity,
+  deleteActivity,
+  updateWorkspace,
+} from "../lib/dataStore";
+import {
+  DEFAULT_EXERCISES,
+  PERIOD_NUMBERS,
+  generateId,
+} from "../lib/defaults";
+import { getTodayIsoDate } from "../lib/formatters";
+import ActivityRunner from "./ActivityRunner";
+
+export default function ActivitiesHub({
+  workspace,
+  activeYear,
+  students = [],
+  activities = [],
+  selectedPeriod = 1,
+  onSelectPeriod,
+  onGoToRosters,
+  demoMode = false,
+}) {
+  const [openActivityId, setOpenActivityId] = useState(null);
+  const [showBuilder, setShowBuilder] = useState(true);
+
+  const exercises = useMemo(
+    () =>
+      Array.isArray(workspace?.exercises) && workspace.exercises.length > 0
+        ? workspace.exercises
+        : DEFAULT_EXERCISES,
+    [workspace?.exercises]
+  );
+
+  // Activity Builder Form State
+  const [exerciseId, setExerciseId] = useState(exercises[0]?.id || "curlups");
+  const [activityType, setActivityType] = useState(
+    exercises[0]?.defaultType || "count"
+  );
+  const [title, setTitle] = useState("");
+  const [date, setDate] = useState(() => getTodayIsoDate());
+  const [selectionMode, setSelectionMode] = useState("all"); // "all" | "group" | "custom"
+  const [selectedGroups, setSelectedGroups] = useState([]);
+  const [genderFilter, setGenderFilter] = useState("ALL");
+  const [customStudentIds, setCustomStudentIds] = useState([]);
+  const [creating, setCreating] = useState(false);
+
+  // Quick Inline Add New Exercise state
+  const [showAddExercise, setShowAddExercise] = useState(false);
+  const [newExName, setNewExName] = useState("");
+  const [newExType, setNewExType] = useState("count");
+  const [newExUnit, setNewExUnit] = useState("reps");
+  const [savingNewEx, setSavingNewEx] = useState(false);
+
+  // Filter saved activities list
+  const [filterExerciseId, setFilterExerciseId] = useState("ALL");
+
+  const periodsConfig = useMemo(() => {
+    const raw = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
+    return PERIOD_NUMBERS.map((num) => {
+      const found = raw.find((p) => Number(p.number) === num);
+      return (
+        found || {
+          number: num,
+          label: `Period ${num}`,
+          groups: ["Group A", "Group B"],
+        }
+      );
+    });
+  }, [activeYear]);
+
+  const currentPeriodConfig = useMemo(
+    () =>
+      periodsConfig.find((p) => p.number === selectedPeriod) || {
+        number: selectedPeriod,
+        label: `Period ${selectedPeriod}`,
+        groups: [],
+      },
+    [periodsConfig, selectedPeriod]
+  );
+
+  const activePeriodStudents = useMemo(
+    () =>
+      (Array.isArray(students) ? students : [])
+        .filter(
+          (s) => Number(s.period) === Number(selectedPeriod) && s.active !== false
+        )
+        .sort((a, b) =>
+          `${a.lastName || ""} ${a.firstName || ""}`.localeCompare(
+            `${b.lastName || ""} ${b.firstName || ""}`
+          )
+        ),
+    [students, selectedPeriod]
+  );
+
+  const availableGroups = useMemo(() => {
+    const set = new Set(currentPeriodConfig.groups || []);
+    activePeriodStudents.forEach((s) => {
+      if (s.group) set.add(s.group);
+    });
+    return Array.from(set);
+  }, [currentPeriodConfig, activePeriodStudents]);
+
+  const selectedExercise = useMemo(
+    () => exercises.find((e) => e.id === exerciseId) || exercises[0],
+    [exercises, exerciseId]
+  );
+
+  // Compute the exact list of students that will be included in the new Activity
+  const resolvedStudentIds = useMemo(() => {
+    const genderMatched = activePeriodStudents.filter(
+      (s) => genderFilter === "ALL" || s.gender === genderFilter
+    );
+
+    if (selectionMode === "all") {
+      return genderMatched.map((s) => s.id);
+    }
+    if (selectionMode === "group") {
+      if (selectedGroups.length === 0) return [];
+      const groupSet = new Set(selectedGroups);
+      return genderMatched
+        .filter((s) => groupSet.has(s.group))
+        .map((s) => s.id);
+    }
+    // custom
+    const validIds = new Set(activePeriodStudents.map((s) => s.id));
+    return customStudentIds.filter((id) => validIds.has(id));
+  }, [
+    activePeriodStudents,
+    selectionMode,
+    selectedGroups,
+    genderFilter,
+    customStudentIds,
+  ]);
+
+  const periodActivities = useMemo(() => {
+    return (Array.isArray(activities) ? activities : []).filter((a) => {
+      if (Number(a.period) !== Number(selectedPeriod)) return false;
+      if (filterExerciseId !== "ALL" && a.exerciseId !== filterExerciseId) {
+        return false;
+      }
+      return true;
+    });
+  }, [activities, selectedPeriod, filterExerciseId]);
+
+  const openActivity = useMemo(
+    () => (activities || []).find((a) => a.id === openActivityId) || null,
+    [activities, openActivityId]
+  );
+
+  if (!activeYear) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-600">
+        Create or select a School Year first to run PE activities.
+      </div>
+    );
+  }
+
+  // If an activity is open, render the Count or Timed Runner
+  if (openActivity) {
+    return (
+      <ActivityRunner
+        workspaceId={workspace.id}
+        yearId={activeYear.id}
+        activity={openActivity}
+        periodStudents={students.filter(
+          (s) => Number(s.period) === Number(openActivity.period)
+        )}
+        onBack={() => setOpenActivityId(null)}
+        demoMode={demoMode}
+      />
+    );
+  }
+
+  const handleExerciseChange = (nextExId) => {
+    setExerciseId(nextExId);
+    const found = exercises.find((ex) => ex.id === nextExId);
+    if (found) {
+      setActivityType(found.defaultType === "time" ? "time" : "count");
+    }
+  };
+
+  const handleToggleGroupChip = (groupName) => {
+    setSelectedGroups((prev) =>
+      prev.includes(groupName)
+        ? prev.filter((g) => g !== groupName)
+        : [...prev, groupName]
+    );
+  };
+
+  const handleToggleCustomStudent = (stuId) => {
+    setCustomStudentIds((prev) =>
+      prev.includes(stuId)
+        ? prev.filter((id) => id !== stuId)
+        : [...prev, stuId]
+    );
+  };
+
+  const handleQuickAddExercise = async (e) => {
+    e.preventDefault();
+    const clean = newExName.trim();
+    if (!clean) return;
+    setSavingNewEx(true);
+    try {
+      const createdEx = {
+        id: generateId("ex"),
+        name: clean,
+        defaultType: newExType === "time" ? "time" : "count",
+        unit: newExType === "time" ? "time" : newExUnit.trim() || "reps",
+        category: "Custom",
+        description: "",
+        isDefault: false,
+      };
+      await updateWorkspace(
+        workspace.id,
+        { exercises: [...exercises, createdEx] },
+        demoMode
+      );
+      setExerciseId(createdEx.id);
+      setActivityType(createdEx.defaultType);
+      setNewExName("");
+      setNewExUnit("reps");
+      setShowAddExercise(false);
+    } catch (err) {
+      alert("Could not add exercise: " + err.message);
+    } finally {
+      setSavingNewEx(false);
+    }
+  };
+
+  const handleCreateActivity = async (e) => {
+    e.preventDefault();
+    if (activePeriodStudents.length === 0) {
+      alert(
+        `No students are in Period ${selectedPeriod} yet. Upload a roster first.`
+      );
+      return;
+    }
+    if (resolvedStudentIds.length === 0) {
+      alert("Select at least one student or group to include in this activity.");
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const ex = selectedExercise || exercises[0];
+      const autoTitle = `${ex.name} — ${currentPeriodConfig.label}${
+        selectionMode === "group" && selectedGroups.length > 0
+          ? ` (${selectedGroups.join(", ")})`
+          : ""
+      }`;
+      const created = await createActivity(
+        workspace.id,
+        activeYear.id,
+        {
+          title: title.trim() || autoTitle,
+          date: date || getTodayIsoDate(),
+          period: selectedPeriod,
+          exerciseId: ex.id,
+          exerciseName: ex.name,
+          unit: activityType === "time" ? "time" : ex.unit || "reps",
+          activityType,
+          selectionMode,
+          selectedGroups: selectionMode === "group" ? selectedGroups : [],
+          studentIds: resolvedStudentIds,
+          results: {},
+        },
+        demoMode
+      );
+      setTitle("");
+      setOpenActivityId(created.id);
+    } catch (err) {
+      alert("Could not create activity: " + err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Period Selector */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              FitnessGram Activities — {activeYear.label}
+            </h2>
+            <p className="text-xs text-slate-500">
+              Select a period to create a new Count or Timed activity, or resume a saved session.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowBuilder((v) => !v)}
+            className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
+          >
+            {showBuilder ? "Hide Activity Creator" : "+ New Activity"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          {periodsConfig.map((p) => {
+            const isSelected = p.number === selectedPeriod;
+            const stuCount = (students || []).filter(
+              (s) => Number(s.period) === p.number && s.active !== false
+            ).length;
+            const actCount = (activities || []).filter(
+              (a) => Number(a.period) === p.number
+            ).length;
+            return (
+              <button
+                key={p.number}
+                type="button"
+                onClick={() => {
+                  onSelectPeriod(p.number);
+                  setSelectedGroups([]);
+                  setCustomStudentIds([]);
+                }}
+                className={`rounded-xl px-3 py-2.5 border text-left transition ${
+                  isSelected
+                    ? "bg-[#0f4c81] border-[#0f4c81] text-white shadow-sm"
+                    : "bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100"
+                }`}
+              >
+                <div className="font-bold text-xs sm:text-sm truncate">
+                  {p.label}
+                </div>
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    isSelected ? "text-sky-100" : "text-slate-500"
+                  }`}
+                >
+                  {stuCount} stu • {actCount} act
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Create Activity Card */}
+      {showBuilder && (
+        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">
+              Create New Activity — {currentPeriodConfig.label}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowAddExercise((v) => !v)}
+              className="text-xs text-sky-700 hover:underline font-semibold"
+            >
+              {showAddExercise ? "Close New Exercise Form" : "+ Add Custom Exercise"}
+            </button>
+          </div>
+
+          {showAddExercise && (
+            <form
+              onSubmit={handleQuickAddExercise}
+              className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            >
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  New Exercise Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newExName}
+                  onChange={(e) => setNewExName(e.target.value)}
+                  placeholder="e.g., Sit & Reach, 400m Run"
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Default Type
+                </label>
+                <select
+                  value={newExType}
+                  onChange={(e) => setNewExType(e.target.value)}
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white"
+                >
+                  <option value="count">Count</option>
+                  <option value="time">Time</option>
+                </select>
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Unit (if Count)
+                </label>
+                <input
+                  type="text"
+                  disabled={newExType === "time"}
+                  value={newExType === "time" ? "time" : newExUnit}
+                  onChange={(e) => setNewExUnit(e.target.value)}
+                  placeholder="reps, laps, inches"
+                  className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white disabled:bg-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={savingNewEx}
+                  className="w-full py-1.5 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                >
+                  {savingNewEx ? "Saving..." : "Save"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {activePeriodStudents.length === 0 ? (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-amber-900">
+                <strong>{currentPeriodConfig.label} has no students yet.</strong>{" "}
+                Upload a CSV roster or add students before starting an activity.
+              </div>
+              <button
+                type="button"
+                onClick={onGoToRosters}
+                className="text-xs bg-amber-700 hover:bg-amber-800 text-white font-semibold px-3 py-1.5 rounded-lg"
+              >
+                Go to Rosters
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleCreateActivity} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                {/* Exercise Picker */}
+                <div className="sm:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    FitnessGram / PE Exercise
+                  </label>
+                  <select
+                    value={exerciseId}
+                    onChange={(e) => handleExerciseChange(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white font-medium"
+                  >
+                    {exercises.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.name} ({ex.defaultType === "time" ? "Time" : ex.unit || "Count"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Activity Type Toggle: Count vs Time */}
+                <div className="sm:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Activity Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setActivityType("count")}
+                      className={`py-1.5 rounded-lg text-xs font-bold transition ${
+                        activityType === "count"
+                          ? "bg-white text-[#0f4c81] shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Count (Input Box)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActivityType("time")}
+                      className={`py-1.5 rounded-lg text-xs font-bold transition ${
+                        activityType === "time"
+                          ? "bg-white text-indigo-700 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Time (Stopwatch)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Date */}
+                <div className="sm:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Activity Date
+                  </label>
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Activity Name */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Activity Label (Optional — auto-fills if blank)
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={`e.g., Fall ${selectedExercise?.name || "Assessment"} — ${currentPeriodConfig.label}`}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              {/* Student Selection Mode */}
+              <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Students Included in Activity
+                  </span>
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                    {resolvedStudentIds.length} student(s) selected
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: "all", label: `All Students (${activePeriodStudents.length})` },
+                    { id: "group", label: "By Student Group(s)" },
+                    { id: "custom", label: "Pick Specific Students" },
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setSelectionMode(mode.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                        selectionMode === mode.id
+                          ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                          : "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+
+                  {selectionMode !== "custom" && (
+                    <select
+                      value={genderFilter}
+                      onChange={(e) => setGenderFilter(e.target.value)}
+                      className="ml-auto border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-medium"
+                    >
+                      <option value="ALL">All Genders</option>
+                      <option value="Female">Female Only</option>
+                      <option value="Male">Male Only</option>
+                    </select>
+                  )}
+                </div>
+
+                {selectionMode === "group" && (
+                  <div className="space-y-2 pt-1">
+                    {availableGroups.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No groups assigned in {currentPeriodConfig.label} yet. Assign groups under the{" "}
+                        <button
+                          type="button"
+                          onClick={onGoToRosters}
+                          className="text-sky-700 underline font-semibold"
+                        >
+                          Rosters
+                        </button>{" "}
+                        tab, or use &ldquo;Pick Specific Students&rdquo;.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {availableGroups.map((grp) => {
+                          const isChecked = selectedGroups.includes(grp);
+                          const count = activePeriodStudents.filter(
+                            (s) => s.group === grp
+                          ).length;
+                          return (
+                            <button
+                              key={grp}
+                              type="button"
+                              onClick={() => handleToggleGroupChip(grp)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                                isChecked
+                                  ? "bg-emerald-700 border-emerald-800 text-white"
+                                  : "bg-white border-slate-300 text-slate-700 hover:bg-emerald-50"
+                              }`}
+                            >
+                              {isChecked ? "✓ " : ""}
+                              {grp} ({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {selectionMode === "custom" && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomStudentIds(activePeriodStudents.map((s) => s.id))
+                        }
+                        className="text-xs text-sky-700 hover:underline font-semibold"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomStudentIds([])}
+                        className="text-xs text-slate-500 hover:underline font-semibold"
+                      >
+                        Clear Selection
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 max-h-52 overflow-auto p-1">
+                      {activePeriodStudents.map((stu) => {
+                        const checked = customStudentIds.includes(stu.id);
+                        return (
+                          <button
+                            key={stu.id}
+                            type="button"
+                            onClick={() => handleToggleCustomStudent(stu.id)}
+                            className={`px-2.5 py-2 rounded-lg border text-left text-xs transition ${
+                              checked
+                                ? "bg-emerald-700 border-emerald-800 text-white font-semibold"
+                                : "bg-white border-slate-200 text-slate-800 hover:bg-sky-50"
+                            }`}
+                          >
+                            <div className="truncate">
+                              {checked ? "✓ " : ""}
+                              {stu.lastName}, {stu.firstName}
+                            </div>
+                            <div
+                              className={`text-[10px] truncate ${
+                                checked ? "text-emerald-100" : "text-slate-400"
+                              }`}
+                            >
+                              {stu.group || "Unassigned"}
+                              {stu.studentId ? ` • #${stu.studentId}` : ""}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={creating || resolvedStudentIds.length === 0}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white font-bold text-sm shadow-xs"
+                >
+                  {creating
+                    ? "Starting..."
+                    : activityType === "time"
+                    ? "Create & Open Stopwatch Timer →"
+                    : "Create & Open Score Entry →"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Saved & In-Progress Activities List */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900">
+            {currentPeriodConfig.label} Activities ({periodActivities.length})
+          </h3>
+          <select
+            value={filterExerciseId}
+            onChange={(e) => setFilterExerciseId(e.target.value)}
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+          >
+            <option value="ALL">All Exercises</option>
+            {exercises.map((ex) => (
+              <option key={ex.id} value={ex.id}>
+                {ex.name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {periodActivities.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No activities recorded for {currentPeriodConfig.label} yet. Create one above to begin capturing FitnessGram scores.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {periodActivities.map((act) => {
+              const total = Array.isArray(act.studentIds)
+                ? act.studentIds.length
+                : 0;
+              const recorded = Object.values(act.results || {}).filter((r) => {
+                if (!r) return false;
+                if (r.status === "absent" || r.status === "exempt") return true;
+                return act.activityType === "time"
+                  ? Number(r.timeMs) > 0
+                  : r.count !== null && r.count !== undefined && r.count !== "";
+              }).length;
+
+              return (
+                <div
+                  key={act.id}
+                  className="p-4 hover:bg-slate-50 transition flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">
+                        {act.title}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                          act.activityType === "time"
+                            ? "bg-indigo-100 text-indigo-800"
+                            : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {act.activityType === "time" ? "Timed" : "Count"}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                          act.status === "completed"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {act.status === "completed" ? "Completed" : "In Progress"}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {act.date} • {act.exerciseName} •{" "}
+                      <strong>
+                        {recorded} / {total}
+                      </strong>{" "}
+                      recorded
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOpenActivityId(act.id)}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
+                    >
+                      Open / Record
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            `Delete activity "${act.title}" and all its recorded scores?`
+                          )
+                        ) {
+                          deleteActivity(
+                            workspace.id,
+                            activeYear.id,
+                            act.id,
+                            demoMode
+                          );
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-xs text-red-600 hover:bg-red-50 font-semibold"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

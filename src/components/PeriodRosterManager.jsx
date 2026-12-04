@@ -1,0 +1,1100 @@
+import { useMemo, useRef, useState } from "react";
+import {
+  addStudent,
+  bulkImportStudents,
+  bulkUpdateStudentGroups,
+  deleteStudent,
+  updateSchoolYear,
+  updateStudent,
+} from "../lib/dataStore";
+import { parseRosterText, SAMPLE_ROSTER_CSV } from "../lib/csvParser";
+import { PERIOD_NUMBERS } from "../lib/defaults";
+import { downloadCsv, normalizeGender, normalizeGrade } from "../lib/formatters";
+
+export default function PeriodRosterManager({
+  workspaceId,
+  activeYear,
+  students = [],
+  selectedPeriod = 1,
+  onSelectPeriod,
+  demoMode = false,
+}) {
+  const fileInputRef = useRef(null);
+
+  // Single student form
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [gender, setGender] = useState("Female");
+  const [gradeLevel, setGradeLevel] = useState("7");
+  const [group, setGroup] = useState("");
+  const [savingSingle, setSavingSingle] = useState(false);
+
+  // Upload / Bulk import state
+  const [showImporter, setShowImporter] = useState(false);
+  const [rawImportText, setRawImportText] = useState("");
+  const [importFilename, setImportFilename] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importFeedback, setImportFeedback] = useState("");
+
+  // Period label & group management
+  const [editingPeriodLabel, setEditingPeriodLabel] = useState(false);
+  const [periodLabelDraft, setPeriodLabelDraft] = useState("");
+  const [newGroupName, setNewGroupName] = useState("");
+  const [savingGroups, setSavingGroups] = useState(false);
+
+  // Roster filters & inline edit
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterGender, setFilterGender] = useState("ALL");
+  const [filterGroup, setFilterGroup] = useState("ALL");
+  const [editingStudentId, setEditingStudentId] = useState(null);
+  const [editDraft, setEditDraft] = useState({});
+
+  const periodsConfig = useMemo(() => {
+    const raw = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
+    return PERIOD_NUMBERS.map((num) => {
+      const found = raw.find((p) => Number(p.number) === num);
+      return (
+        found || {
+          number: num,
+          label: `Period ${num}`,
+          groups: ["Group A", "Group B"],
+        }
+      );
+    });
+  }, [activeYear]);
+
+  const currentPeriodConfig = useMemo(
+    () =>
+      periodsConfig.find((p) => p.number === selectedPeriod) || {
+        number: selectedPeriod,
+        label: `Period ${selectedPeriod}`,
+        groups: ["Group A", "Group B"],
+      },
+    [periodsConfig, selectedPeriod]
+  );
+
+  const periodGroups = useMemo(
+    () =>
+      Array.isArray(currentPeriodConfig.groups)
+        ? currentPeriodConfig.groups
+        : [],
+    [currentPeriodConfig]
+  );
+
+  const periodStudents = useMemo(
+    () =>
+      (Array.isArray(students) ? students : [])
+        .filter((s) => Number(s.period) === Number(selectedPeriod))
+        .sort((a, b) =>
+          `${a.lastName || ""} ${a.firstName || ""}`.localeCompare(
+            `${b.lastName || ""} ${b.firstName || ""}`
+          )
+        ),
+    [students, selectedPeriod]
+  );
+
+  const countsByPeriod = useMemo(() => {
+    const counts = {};
+    PERIOD_NUMBERS.forEach((n) => {
+      counts[n] = 0;
+    });
+    (Array.isArray(students) ? students : []).forEach((s) => {
+      if (s.active !== false) {
+        const p = Number(s.period);
+        if (counts[p] !== undefined) counts[p] += 1;
+      }
+    });
+    return counts;
+  }, [students]);
+
+  const parsedPreview = useMemo(() => {
+    if (!rawImportText.trim()) {
+      return { students: [], hasHeader: false, warnings: [] };
+    }
+    return parseRosterText(rawImportText);
+  }, [rawImportText]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return periodStudents.filter((s) => {
+      const matchesGender =
+        filterGender === "ALL" || normalizeGender(s.gender) === filterGender;
+      const matchesGroup =
+        filterGroup === "ALL" ||
+        (filterGroup === "__UNASSIGNED__"
+          ? !s.group
+          : s.group === filterGroup);
+      const hay = `${s.firstName || ""} ${s.lastName || ""} ${
+        s.studentId || ""
+      } ${s.gradeLevel || ""}`.toLowerCase();
+      const matchesSearch = !q || hay.includes(q);
+      return matchesGender && matchesGroup && matchesSearch;
+    });
+  }, [periodStudents, searchQuery, filterGender, filterGroup]);
+
+  if (!activeYear) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-600">
+        Create or select a School Year first to manage your 6 period rosters.
+      </div>
+    );
+  }
+
+  const handleSavePeriodConfig = async (updatedPeriodObj) => {
+    const nextPeriods = periodsConfig.map((p) =>
+      p.number === updatedPeriodObj.number ? updatedPeriodObj : p
+    );
+    await updateSchoolYear(
+      workspaceId,
+      activeYear.id,
+      { periods: nextPeriods },
+      demoMode
+    );
+  };
+
+  const handleAddGroup = async (e) => {
+    e.preventDefault();
+    const clean = newGroupName.trim();
+    if (!clean) return;
+    if (periodGroups.some((g) => g.toLowerCase() === clean.toLowerCase())) {
+      alert(`Group "${clean}" already exists in Period ${selectedPeriod}.`);
+      return;
+    }
+    setSavingGroups(true);
+    try {
+      await handleSavePeriodConfig({
+        ...currentPeriodConfig,
+        groups: [...periodGroups, clean],
+      });
+      setNewGroupName("");
+    } catch (err) {
+      alert("Could not add group: " + err.message);
+    } finally {
+      setSavingGroups(false);
+    }
+  };
+
+  const handleRemoveGroup = async (groupToRemove) => {
+    if (
+      !confirm(
+        `Remove "${groupToRemove}" from Period ${selectedPeriod}? Students in this group will become unassigned.`
+      )
+    ) {
+      return;
+    }
+    setSavingGroups(true);
+    try {
+      await handleSavePeriodConfig({
+        ...currentPeriodConfig,
+        groups: periodGroups.filter((g) => g !== groupToRemove),
+      });
+      const affected = periodStudents
+        .filter((s) => s.group === groupToRemove)
+        .map((s) => ({ id: s.id, group: "" }));
+      if (affected.length > 0) {
+        await bulkUpdateStudentGroups(
+          workspaceId,
+          activeYear.id,
+          affected,
+          demoMode
+        );
+      }
+    } catch (err) {
+      alert("Could not remove group: " + err.message);
+    } finally {
+      setSavingGroups(false);
+    }
+  };
+
+  const handleAutoSplitGroups = async (numGroups) => {
+    const activeList = periodStudents.filter((s) => s.active !== false);
+    if (activeList.length === 0) {
+      alert("Add students to this period first before splitting into groups.");
+      return;
+    }
+    const labels = Array.from(
+      { length: numGroups },
+      (_, idx) => `Group ${String.fromCharCode(65 + idx)}`
+    );
+    setSavingGroups(true);
+    try {
+      const mergedGroups = Array.from(new Set([...periodGroups, ...labels]));
+      await handleSavePeriodConfig({
+        ...currentPeriodConfig,
+        groups: mergedGroups,
+      });
+      const updates = activeList.map((stu, idx) => ({
+        id: stu.id,
+        group: labels[idx % numGroups],
+      }));
+      await bulkUpdateStudentGroups(workspaceId, activeYear.id, updates, demoMode);
+    } catch (err) {
+      alert("Could not split students into groups: " + err.message);
+    } finally {
+      setSavingGroups(false);
+    }
+  };
+
+  const handleAddSingle = async (e) => {
+    e.preventDefault();
+    if (!firstName.trim() || !lastName.trim()) return;
+    setSavingSingle(true);
+    try {
+      await addStudent(
+        workspaceId,
+        activeYear.id,
+        {
+          period: selectedPeriod,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          studentId: studentId.trim(),
+          gender: normalizeGender(gender),
+          gradeLevel: normalizeGrade(gradeLevel),
+          group,
+          active: true,
+        },
+        demoMode
+      );
+      setFirstName("");
+      setLastName("");
+      setStudentId("");
+    } catch (err) {
+      alert("Error adding student: " + err.message);
+    } finally {
+      setSavingSingle(false);
+    }
+  };
+
+  const handleFileUpload = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setRawImportText(String(reader.result || ""));
+      setImportFilename(file.name);
+      setImportFeedback("");
+    };
+    reader.onerror = () => alert("Could not read that file.");
+    reader.readAsText(file);
+  };
+
+  const handleCommitImport = async () => {
+    if (parsedPreview.students.length === 0) {
+      alert("No valid student rows found to import.");
+      return;
+    }
+    setImporting(true);
+    setImportFeedback("");
+    try {
+      const { addedCount, updatedCount } = await bulkImportStudents(
+        workspaceId,
+        activeYear.id,
+        selectedPeriod,
+        parsedPreview.students,
+        periodStudents,
+        demoMode
+      );
+      setImportFeedback(
+        `Imported into Period ${selectedPeriod}: ${addedCount} added${
+          updatedCount > 0 ? `, ${updatedCount} existing updated by Student ID` : ""
+        }.`
+      );
+      setRawImportText("");
+      setImportFilename("");
+    } catch (err) {
+      alert("Roster import failed: " + err.message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleExportPeriodRoster = () => {
+    const rows = [
+      ["First Name", "Last Name", "Student ID", "Gender", "Grade Level", "Group"],
+      ...periodStudents.map((s) => [
+        s.firstName || "",
+        s.lastName || "",
+        s.studentId || "",
+        s.gender || "",
+        s.gradeLevel || "",
+        s.group || "",
+      ]),
+    ];
+    downloadCsv(
+      `MenifeeFit_${activeYear.label}_Period${selectedPeriod}_Roster.csv`,
+      rows
+    );
+  };
+
+  const startEditStudent = (stu) => {
+    setEditingStudentId(stu.id);
+    setEditDraft({
+      firstName: stu.firstName || "",
+      lastName: stu.lastName || "",
+      studentId: stu.studentId || "",
+      gender: normalizeGender(stu.gender) || "Female",
+      gradeLevel: stu.gradeLevel || "",
+      group: stu.group || "",
+      period: Number(stu.period) || selectedPeriod,
+    });
+  };
+
+  const saveEditStudent = async (stuId) => {
+    try {
+      await updateStudent(
+        workspaceId,
+        activeYear.id,
+        stuId,
+        {
+          firstName: editDraft.firstName.trim(),
+          lastName: editDraft.lastName.trim(),
+          studentId: editDraft.studentId.trim(),
+          gender: normalizeGender(editDraft.gender),
+          gradeLevel: normalizeGrade(editDraft.gradeLevel),
+          group: editDraft.group,
+          period: Number(editDraft.period) || selectedPeriod,
+        },
+        demoMode
+      );
+      setEditingStudentId(null);
+    } catch (err) {
+      alert("Could not save student changes: " + err.message);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* 6 Period Tabs */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              {activeYear.label} — Class Rosters (Periods 1–6)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Upload or manage First Name, Last Name, Student ID, Gender, and Grade Level for each period.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv("MenifeeFit_Roster_Template.csv", SAMPLE_ROSTER_CSV)
+              }
+              className="text-xs border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
+            >
+              Download CSV Template
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPeriodRoster}
+              disabled={periodStudents.length === 0}
+              className="text-xs border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
+            >
+              Export Period {selectedPeriod} CSV
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          {periodsConfig.map((p) => {
+            const isSelected = p.number === selectedPeriod;
+            return (
+              <button
+                key={p.number}
+                type="button"
+                onClick={() => onSelectPeriod(p.number)}
+                className={`rounded-xl px-3 py-2.5 border text-left transition ${
+                  isSelected
+                    ? "bg-[#0f4c81] border-[#0f4c81] text-white shadow-sm"
+                    : "bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100"
+                }`}
+              >
+                <div className="font-bold text-xs sm:text-sm truncate">
+                  {p.label}
+                </div>
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    isSelected ? "text-sky-100" : "text-slate-500"
+                  }`}
+                >
+                  {countsByPeriod[p.number] || 0} students
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Period Label Editor & Groups */}
+        <div className="border-t border-slate-200 pt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {editingPeriodLabel ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await handleSavePeriodConfig({
+                    ...currentPeriodConfig,
+                    label: periodLabelDraft.trim() || `Period ${selectedPeriod}`,
+                  });
+                  setEditingPeriodLabel(false);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={periodLabelDraft}
+                  onChange={(e) => setPeriodLabelDraft(e.target.value)}
+                  className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold"
+                  placeholder={`Period ${selectedPeriod}`}
+                />
+                <button
+                  type="submit"
+                  className="text-xs bg-[#0f4c81] text-white px-2.5 py-1 rounded-lg font-semibold"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingPeriodLabel(false)}
+                  className="text-xs text-slate-500 px-2 py-1"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <>
+                <span className="text-sm font-bold text-slate-900">
+                  {currentPeriodConfig.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriodLabelDraft(currentPeriodConfig.label);
+                    setEditingPeriodLabel(true);
+                  }}
+                  className="text-xs text-sky-700 hover:underline font-medium"
+                >
+                  Rename Period
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500">
+              Auto-split class:
+            </span>
+            {[2, 3, 4].map((n) => (
+              <button
+                key={n}
+                type="button"
+                disabled={savingGroups || periodStudents.length === 0}
+                onClick={() => handleAutoSplitGroups(n)}
+                className="text-xs px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-sky-50 text-slate-700 font-semibold disabled:opacity-40"
+              >
+                {n} Groups
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Period Student Groups */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-600">
+            Student Groups:
+          </span>
+          {periodGroups.map((g) => {
+            const count = periodStudents.filter(
+              (s) => s.active !== false && s.group === g
+            ).length;
+            return (
+              <span
+                key={g}
+                className="inline-flex items-center gap-1.5 text-xs bg-sky-50 border border-sky-200 text-sky-900 px-2.5 py-1 rounded-full font-semibold"
+              >
+                {g} ({count})
+                <button
+                  type="button"
+                  onClick={() => handleRemoveGroup(g)}
+                  title={`Remove ${g}`}
+                  className="text-sky-600 hover:text-red-600 font-bold"
+                >
+                  ✕
+                </button>
+              </span>
+            );
+          })}
+          <form onSubmit={handleAddGroup} className="inline-flex gap-1.5">
+            <input
+              type="text"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              placeholder="New group name..."
+              className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-36"
+            />
+            <button
+              type="submit"
+              disabled={savingGroups || !newGroupName.trim()}
+              className="text-xs bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white px-2.5 py-1 rounded-lg font-semibold"
+            >
+              + Group
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {/* Upload CSV / Paste Roster Card */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Upload Class Roster — {currentPeriodConfig.label}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Upload a CSV file or paste directly from Excel, Google Sheets, or Aeries (First Name, Last Name, Student ID, Gender, Grade Level).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowImporter((v) => !v)}
+            className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
+          >
+            {showImporter ? "Hide Roster Uploader" : "Upload CSV / Bulk Paste"}
+          </button>
+        </div>
+
+        {importFeedback && (
+          <div className="text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-lg">
+            {importFeedback}
+          </div>
+        )}
+
+        {showImporter && (
+          <div className="border-t border-slate-200 pt-4 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-5">
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) handleFileUpload(file);
+                  }}
+                  className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center bg-slate-50 hover:bg-sky-50/40 transition flex flex-col items-center justify-center gap-2 h-full"
+                >
+                  <p className="text-sm font-bold text-slate-800">
+                    Drop a CSV / TXT file here
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Columns: First Name, Last Name, Student ID, Gender, Grade Level
+                  </p>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.txt,.tsv,text/csv,text/plain"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) handleFileUpload(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="mt-1 text-xs bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-semibold px-3.5 py-2 rounded-lg shadow-xs"
+                  >
+                    Choose CSV File
+                  </button>
+                  {importFilename && (
+                    <span className="text-xs text-emerald-700 font-semibold">
+                      Loaded: {importFilename}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="md:col-span-7 space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Or Paste Roster Rows (Comma or Tab-Separated)
+                </label>
+                <textarea
+                  rows={6}
+                  value={rawImportText}
+                  onChange={(e) => {
+                    setRawImportText(e.target.value);
+                    setImportFeedback("");
+                  }}
+                  placeholder={
+                    "First Name, Last Name, Student ID, Gender, Grade Level\nMaya, Lin, 104821, Female, 7\nLiam, Vance, 104822, Male, 7"
+                  }
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {parsedPreview.warnings.length > 0 && (
+              <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2.5 space-y-1">
+                {parsedPreview.warnings.slice(0, 5).map((w, i) => (
+                  <div key={i}>{w}</div>
+                ))}
+              </div>
+            )}
+
+            {parsedPreview.students.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Preview: {parsedPreview.students.length} student(s) ready for{" "}
+                    {currentPeriodConfig.label}
+                    {parsedPreview.hasHeader
+                      ? " (headers auto-detected)"
+                      : " (using default column order)"}
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRawImportText("");
+                        setImportFilename("");
+                      }}
+                      className="text-xs border border-slate-300 px-3 py-1.5 rounded-lg text-slate-600 font-semibold"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importing}
+                      onClick={handleCommitImport}
+                      className="text-xs bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white px-4 py-1.5 rounded-lg font-bold"
+                    >
+                      {importing
+                        ? "Importing..."
+                        : `Import ${parsedPreview.students.length} Student(s)`}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-48 overflow-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase sticky top-0">
+                      <tr>
+                        <th className="py-1.5 px-3">First Name</th>
+                        <th className="py-1.5 px-3">Last Name</th>
+                        <th className="py-1.5 px-3">Student ID</th>
+                        <th className="py-1.5 px-3">Gender</th>
+                        <th className="py-1.5 px-3">Grade</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {parsedPreview.students.slice(0, 25).map((row, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 px-3 font-medium">
+                            {row.firstName}
+                          </td>
+                          <td className="py-1.5 px-3 font-medium">
+                            {row.lastName}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono text-slate-600">
+                            {row.studentId || "—"}
+                          </td>
+                          <td className="py-1.5 px-3">{row.gender || "—"}</td>
+                          <td className="py-1.5 px-3">
+                            {row.gradeLevel || "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {parsedPreview.students.length > 25 && (
+                    <div className="text-[11px] text-slate-500 px-3 py-1.5 bg-slate-50 border-t border-slate-200">
+                      Showing first 25 of {parsedPreview.students.length} rows...
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Quick Add Single Student */}
+        <form
+          onSubmit={handleAddSingle}
+          className="border-t border-slate-200 pt-3 grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end"
+        >
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              First Name *
+            </label>
+            <input
+              type="text"
+              required
+              value={firstName}
+              onChange={(e) => setFirstName(e.target.value)}
+              placeholder="Maya"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Last Name *
+            </label>
+            <input
+              type="text"
+              required
+              value={lastName}
+              onChange={(e) => setLastName(e.target.value)}
+              placeholder="Lin"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Student ID
+            </label>
+            <input
+              type="text"
+              value={studentId}
+              onChange={(e) => setStudentId(e.target.value)}
+              placeholder="104821"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-mono"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Gender
+            </label>
+            <select
+              value={gender}
+              onChange={(e) => setGender(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white"
+            >
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Non-Binary">Non-Binary</option>
+            </select>
+          </div>
+          <div className="sm:col-span-1">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Grade
+            </label>
+            <input
+              type="text"
+              value={gradeLevel}
+              onChange={(e) => setGradeLevel(e.target.value)}
+              placeholder="7"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Group
+            </label>
+            <select
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white"
+            >
+              <option value="">Unassigned</option>
+              {periodGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <button
+              type="submit"
+              disabled={savingSingle}
+              className="w-full py-2 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold text-sm disabled:opacity-50"
+            >
+              {savingSingle ? "..." : "+ Add"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Period Roster Table */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900">
+            {currentPeriodConfig.label} Roster ({filteredStudents.length} /{" "}
+            {periodStudents.length})
+          </h3>
+
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name or ID..."
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+            />
+            <select
+              value={filterGender}
+              onChange={(e) => setFilterGender(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+            >
+              <option value="ALL">All Genders</option>
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Non-Binary">Non-Binary</option>
+            </select>
+            <select
+              value={filterGroup}
+              onChange={(e) => setFilterGroup(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+            >
+              <option value="ALL">All Groups</option>
+              <option value="__UNASSIGNED__">Unassigned</option>
+              {periodGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {filteredStudents.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No students in {currentPeriodConfig.label} match this filter. Click{" "}
+            <strong>Upload CSV / Bulk Paste</strong> above or add a student manually.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <th className="py-2.5 px-4">Student</th>
+                  <th className="py-2.5 px-4">Student ID</th>
+                  <th className="py-2.5 px-4">Gender</th>
+                  <th className="py-2.5 px-4">Grade</th>
+                  <th className="py-2.5 px-4">Group</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredStudents.map((stu) => {
+                  const isActive = stu.active !== false;
+                  const isEditing = editingStudentId === stu.id;
+
+                  if (isEditing) {
+                    return (
+                      <tr key={stu.id} className="bg-sky-50/60">
+                        <td className="py-2 px-4">
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={editDraft.firstName}
+                              onChange={(e) =>
+                                setEditDraft((d) => ({
+                                  ...d,
+                                  firstName: e.target.value,
+                                }))
+                              }
+                              className="w-24 border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                              placeholder="First"
+                            />
+                            <input
+                              type="text"
+                              value={editDraft.lastName}
+                              onChange={(e) =>
+                                setEditDraft((d) => ({
+                                  ...d,
+                                  lastName: e.target.value,
+                                }))
+                              }
+                              className="w-24 border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                              placeholder="Last"
+                            />
+                          </div>
+                        </td>
+                        <td className="py-2 px-4">
+                          <input
+                            type="text"
+                            value={editDraft.studentId}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({
+                                ...d,
+                                studentId: e.target.value,
+                              }))
+                            }
+                            className="w-24 border border-slate-300 rounded px-2 py-1 text-xs font-mono bg-white"
+                          />
+                        </td>
+                        <td className="py-2 px-4">
+                          <select
+                            value={editDraft.gender}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({
+                                ...d,
+                                gender: e.target.value,
+                              }))
+                            }
+                            className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                          >
+                            <option value="Female">Female</option>
+                            <option value="Male">Male</option>
+                            <option value="Non-Binary">Non-Binary</option>
+                          </select>
+                        </td>
+                        <td className="py-2 px-4">
+                          <input
+                            type="text"
+                            value={editDraft.gradeLevel}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({
+                                ...d,
+                                gradeLevel: e.target.value,
+                              }))
+                            }
+                            className="w-14 border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                          />
+                        </td>
+                        <td className="py-2 px-4">
+                          <select
+                            value={editDraft.period}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({
+                                ...d,
+                                period: Number(e.target.value),
+                              }))
+                            }
+                            className="border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                          >
+                            {PERIOD_NUMBERS.map((n) => (
+                              <option key={n} value={n}>
+                                Period {n}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2 px-4 text-xs text-slate-500">
+                          Editing
+                        </td>
+                        <td className="py-2 px-4 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => saveEditStudent(stu.id)}
+                            className="text-xs bg-emerald-700 text-white px-2.5 py-1 rounded font-semibold"
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingStudentId(null)}
+                            className="text-xs text-slate-600 hover:underline"
+                          >
+                            Cancel
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  return (
+                    <tr
+                      key={stu.id}
+                      className={!isActive ? "opacity-50 bg-slate-50" : ""}
+                    >
+                      <td className="py-2.5 px-4 font-semibold text-slate-900">
+                        {stu.lastName}, {stu.firstName}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
+                        {stu.studentId || "—"}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-700">
+                        {stu.gender || "—"}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-700">
+                        {stu.gradeLevel || "—"}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <select
+                          value={stu.group || ""}
+                          onChange={(e) =>
+                            updateStudent(
+                              workspaceId,
+                              activeYear.id,
+                              stu.id,
+                              { group: e.target.value },
+                              demoMode
+                            )
+                          }
+                          className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white"
+                        >
+                          <option value="">Unassigned</option>
+                          {stu.group && !periodGroups.includes(stu.group) && (
+                            <option value={stu.group}>{stu.group}</option>
+                          )}
+                          {periodGroups.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateStudent(
+                              workspaceId,
+                              activeYear.id,
+                              stu.id,
+                              { active: !isActive },
+                              demoMode
+                            )
+                          }
+                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
+                            isActive
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Inactive"}
+                        </button>
+                      </td>
+                      <td className="py-2.5 px-4 text-right space-x-2.5">
+                        <button
+                          type="button"
+                          onClick={() => startEditStudent(stu)}
+                          className="text-xs text-sky-700 hover:underline font-medium"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                `Remove ${stu.firstName} ${stu.lastName} from Period ${selectedPeriod}?`
+                              )
+                            ) {
+                              deleteStudent(
+                                workspaceId,
+                                activeYear.id,
+                                stu.id,
+                                demoMode
+                              );
+                            }
+                          }}
+                          className="text-xs text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
