@@ -27,6 +27,7 @@ import {
   isSuperAdminEmail,
   resizeLogoFileToDataUrl,
 } from "./lib/defaults";
+import { getTeacherLabel } from "./lib/schoolHelpers";
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
 import ActivitiesHub from "./components/ActivitiesHub";
 import PeriodRosterManager from "./components/PeriodRosterManager";
@@ -85,6 +86,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsNameDraft, setSettingsNameDraft] = useState("");
   const [settingsSchoolDraft, setSettingsSchoolDraft] = useState("");
+  const [settingsTeacherNameDraft, setSettingsTeacherNameDraft] = useState("");
   const [joinCodeInput, setJoinCodeInput] = useState("");
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [settingsStatus, setSettingsStatus] = useState("");
@@ -235,6 +237,12 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
 
   const brandColor = workspace?.themeColor || "#0f4c81";
   const activeLogoUrl = workspace?.logoDataUrl || "";
+  const currentTeacherUid = demoMode ? "demo-admin" : user?.uid || "";
+  const currentTeacherName = getTeacherLabel(
+    workspace,
+    currentTeacherUid,
+    user?.displayName || ""
+  );
 
   // Auth handlers
   const handleGoogleSignIn = async () => {
@@ -357,6 +365,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
   const openSettings = () => {
     setSettingsNameDraft(workspace?.name || "");
     setSettingsSchoolDraft(workspace?.schoolName || "");
+    setSettingsTeacherNameDraft(currentTeacherName || "");
     setJoinCodeInput("");
     setSettingsStatus("");
     setSettingsOpen(true);
@@ -365,15 +374,23 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     if (!workspace?.id) return;
-    await updateWorkspace(
-      workspace.id,
-      {
-        name: settingsNameDraft.trim() || workspace.name,
-        schoolName: settingsSchoolDraft.trim(),
-      },
-      demoMode
-    );
-    setSettingsStatus("Workspace settings saved.");
+    const cleanTeacherName = settingsTeacherNameDraft.trim();
+    const patch = {
+      name: settingsNameDraft.trim() || workspace.name,
+      schoolName: settingsSchoolDraft.trim(),
+    };
+    if (currentTeacherUid && cleanTeacherName) {
+      if (demoMode) {
+        patch.teacherNames = {
+          ...workspace.teacherNames,
+          [currentTeacherUid]: cleanTeacherName,
+        };
+      } else {
+        patch[`teacherNames.${currentTeacherUid}`] = cleanTeacherName;
+      }
+    }
+    await updateWorkspace(workspace.id, patch, demoMode);
+    setSettingsStatus("School & teacher settings saved.");
   };
 
   const handleLogoFileChange = async (e) => {
@@ -959,17 +976,22 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
             selectedPeriod={selectedPeriod}
             onSelectPeriod={setSelectedPeriod}
             onGoToRosters={() => setActiveTab("rosters")}
+            currentTeacherUid={currentTeacherUid}
+            currentTeacherName={currentTeacherName}
             demoMode={demoMode}
           />
         )}
 
         {activeTab === "rosters" && (
           <PeriodRosterManager
+            workspace={workspace}
             workspaceId={workspace?.id}
             activeYear={activeYear}
             students={students}
             selectedPeriod={selectedPeriod}
             onSelectPeriod={setSelectedPeriod}
+            currentTeacherUid={currentTeacherUid}
+            currentTeacherName={currentTeacherName}
             demoMode={demoMode}
           />
         )}
@@ -994,6 +1016,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
             activities={activities}
             selectedPeriod={selectedPeriod}
             onSelectPeriod={setSelectedPeriod}
+            currentTeacherUid={currentTeacherUid}
             demoMode={demoMode}
           />
         )}
@@ -1080,7 +1103,19 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
             <form onSubmit={handleSaveSettings} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Teacher / Workspace Name
+                  Your Teacher Display Name
+                </label>
+                <input
+                  type="text"
+                  value={settingsTeacherNameDraft}
+                  onChange={(e) => setSettingsTeacherNameDraft(e.target.value)}
+                  placeholder="e.g., Coach Cross"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  School Account Name
                 </label>
                 <input
                   type="text"
@@ -1091,7 +1126,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  School / District Name
+                  School / District Header Subtitle
                 </label>
                 <input
                   type="text"
@@ -1138,10 +1173,10 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
               </button>
             </form>
 
-            {/* Co-Teacher Sharing */}
+            {/* School Account Join Code */}
             <div className="border-t border-slate-200 pt-3 space-y-2">
               <div className="text-xs font-bold text-slate-800">
-                Co-Teacher / Aide Share Code
+                School Account Join Code (Add PE Teachers to This School)
               </div>
               <div className="flex items-center justify-between bg-slate-100 rounded-xl px-3 py-2">
                 <span className="font-mono font-bold text-sm tracking-wider text-slate-900">
@@ -1151,7 +1186,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(workspace?.joinCode || "");
-                    setSettingsStatus("Copied co-teacher join code!");
+                    setSettingsStatus("Copied school account join code!");
                   }}
                   className="text-xs text-sky-700 font-bold hover:underline"
                 >
@@ -1168,7 +1203,7 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
                     type="text"
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value)}
-                    placeholder="Join another teacher's code"
+                    placeholder="Join a school using its 6-char code"
                     className="flex-1 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs uppercase font-mono"
                   />
                   <button

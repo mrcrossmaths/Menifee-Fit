@@ -101,16 +101,16 @@ export default function SuperAdminPanel({
             Super Admin Database Console • ddprophoto@gmail.com
           </span>
           <h2 className="text-lg font-extrabold mt-0.5">
-            District Workspaces &amp; User Management
+            School Accounts &amp; Teacher Management
           </h2>
           <p className="text-xs text-slate-300 mt-0.5">
-            Switch into any teacher&apos;s workspace to edit rosters, activities, logos, or reports — and add, suspend, or remove users across the database.
+            Create school accounts, assign multiple PE teachers to each school so they can manage their own rosters and share students, or open any school account to support teachers directly.
           </p>
         </div>
         <div className="flex gap-3 text-xs">
           <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
             <div className="text-lg font-extrabold">{workspaces.length}</div>
-            <div className="text-slate-300">Workspaces</div>
+            <div className="text-slate-300">Schools</div>
           </div>
           <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
             <div className="text-lg font-extrabold">{users.length}</div>
@@ -125,43 +125,46 @@ export default function SuperAdminPanel({
         </div>
       )}
 
-      {/* Create New Teacher Workspace */}
+      {/* Create New School Account */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
         <h3 className="text-sm font-bold text-slate-900">
-          Provision New Teacher Workspace
+          Create New School Account
         </h3>
         <form
           onSubmit={handleCreateWorkspace}
           className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
         >
-          <div className="sm:col-span-3">
+          <div className="sm:col-span-4">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Workspace / Teacher Name *
+              School Name *
             </label>
             <input
               type="text"
               required
               value={newWsName}
-              onChange={(e) => setNewWsName(e.target.value)}
-              placeholder="e.g., Coach Smith PE"
-              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
-            />
-          </div>
-          <div className="sm:col-span-4">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              School Name
-            </label>
-            <input
-              type="text"
-              value={newWsSchool}
-              onChange={(e) => setNewWsSchool(e.target.value)}
+              onChange={(e) => {
+                setNewWsName(e.target.value);
+                setNewWsSchool(e.target.value);
+              }}
               placeholder="e.g., Hans Christensen Middle School"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
           <div className="sm:col-span-3">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Assign Teacher Email
+              District / Subtitle
+            </label>
+            <input
+              type="text"
+              value={newWsSchool}
+              onChange={(e) => setNewWsSchool(e.target.value)}
+              placeholder="Menifee Union School District"
+              className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              First Teacher Email (Optional)
             </label>
             <input
               type="email"
@@ -177,23 +180,23 @@ export default function SuperAdminPanel({
               disabled={creatingWs}
               className="w-full py-2 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm disabled:opacity-50"
             >
-              {creatingWs ? "Creating..." : "+ Create"}
+              {creatingWs ? "Creating..." : "+ Create School"}
             </button>
           </div>
         </form>
       </div>
 
-      {/* All Teacher Workspaces */}
+      {/* All School Accounts */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900">
-            All Teacher Workspaces ({filteredWorkspaces.length})
+            All School Accounts ({filteredWorkspaces.length})
           </h3>
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search teacher, school, email, or code..."
+            placeholder="Search school, teacher email, or join code..."
             className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64"
           />
         </div>

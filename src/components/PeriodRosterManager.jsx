@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import {
   addStudent,
   bulkImportStudents,
+  bulkShareStudents,
   bulkUpdateStudentGroups,
   deleteStudent,
   updateSchoolYear,
@@ -10,13 +11,24 @@ import {
 import { parseRosterText, SAMPLE_ROSTER_CSV } from "../lib/csvParser";
 import { PERIOD_NUMBERS } from "../lib/defaults";
 import { downloadCsv, normalizeGender, normalizeGrade } from "../lib/formatters";
+import {
+  getSchoolTeachers,
+  getStudentOwnerUid,
+  getTeacherLabel,
+  isStudentInMyScope,
+  isStudentOwnedBy,
+  isStudentSharedWith,
+} from "../lib/schoolHelpers";
 
 export default function PeriodRosterManager({
+  workspace,
   workspaceId,
   activeYear,
   students = [],
   selectedPeriod = 1,
   onSelectPeriod,
+  currentTeacherUid = "",
+  currentTeacherName = "",
   demoMode = false,
 }) {
   const fileInputRef = useRef(null);
@@ -43,12 +55,30 @@ export default function PeriodRosterManager({
   const [newGroupName, setNewGroupName] = useState("");
   const [savingGroups, setSavingGroups] = useState(false);
 
+  // School teacher scope & sharing state
+  const [rosterScope, setRosterScope] = useState("mine"); // "mine" | "school"
+  const [filterTeacherUid, setFilterTeacherUid] = useState("ALL");
+  const [shareTargetUid, setShareTargetUid] = useState("");
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [shareStatusMsg, setShareStatusMsg] = useState("");
+  const [shareModalStudent, setShareModalStudent] = useState(null);
+
   // Roster filters & inline edit
   const [searchQuery, setSearchQuery] = useState("");
   const [filterGender, setFilterGender] = useState("ALL");
   const [filterGroup, setFilterGroup] = useState("ALL");
   const [editingStudentId, setEditingStudentId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
+
+  const schoolTeachers = useMemo(
+    () => getSchoolTeachers(workspace),
+    [workspace]
+  );
+
+  const coTeachers = useMemo(
+    () => schoolTeachers.filter((t) => t.uid !== currentTeacherUid),
+    [schoolTeachers, currentTeacherUid]
+  );
 
   const periodsConfig = useMemo(() => {
     const raw = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
@@ -82,16 +112,41 @@ export default function PeriodRosterManager({
     [currentPeriodConfig]
   );
 
+  const scopedAllStudents = useMemo(() => {
+    const list = Array.isArray(students) ? students : [];
+    if (rosterScope === "mine") {
+      return list.filter((s) =>
+        isStudentInMyScope(s, currentTeacherUid, workspace)
+      );
+    }
+    if (filterTeacherUid !== "ALL") {
+      return list.filter(
+        (s) => getStudentOwnerUid(s, workspace) === filterTeacherUid
+      );
+    }
+    return list;
+  }, [students, rosterScope, currentTeacherUid, workspace, filterTeacherUid]);
+
   const periodStudents = useMemo(
     () =>
-      (Array.isArray(students) ? students : [])
+      scopedAllStudents
         .filter((s) => Number(s.period) === Number(selectedPeriod))
         .sort((a, b) =>
           `${a.lastName || ""} ${a.firstName || ""}`.localeCompare(
             `${b.lastName || ""} ${b.firstName || ""}`
           )
         ),
-    [students, selectedPeriod]
+    [scopedAllStudents, selectedPeriod]
+  );
+
+  const myOwnedPeriodStudents = useMemo(
+    () =>
+      (Array.isArray(students) ? students : []).filter(
+        (s) =>
+          Number(s.period) === Number(selectedPeriod) &&
+          isStudentOwnedBy(s, currentTeacherUid, workspace)
+      ),
+    [students, selectedPeriod, currentTeacherUid, workspace]
   );
 
   const countsByPeriod = useMemo(() => {
@@ -99,14 +154,14 @@ export default function PeriodRosterManager({
     PERIOD_NUMBERS.forEach((n) => {
       counts[n] = 0;
     });
-    (Array.isArray(students) ? students : []).forEach((s) => {
+    scopedAllStudents.forEach((s) => {
       if (s.active !== false) {
         const p = Number(s.period);
         if (counts[p] !== undefined) counts[p] += 1;
       }
     });
     return counts;
-  }, [students]);
+  }, [scopedAllStudents]);
 
   const parsedPreview = useMemo(() => {
     if (!rawImportText.trim()) {
@@ -252,6 +307,9 @@ export default function PeriodRosterManager({
           gender: normalizeGender(gender),
           gradeLevel: normalizeGrade(gradeLevel),
           group,
+          teacherUid: currentTeacherUid,
+          teacherName: currentTeacherName,
+          sharedWithUids: [],
           active: true,
         },
         demoMode
@@ -291,8 +349,9 @@ export default function PeriodRosterManager({
         activeYear.id,
         selectedPeriod,
         parsedPreview.students,
-        periodStudents,
-        demoMode
+        myOwnedPeriodStudents,
+        demoMode,
+        { uid: currentTeacherUid, name: currentTeacherName }
       );
       setImportFeedback(
         `Imported into Period ${selectedPeriod}: ${addedCount} added${
@@ -362,9 +421,77 @@ export default function PeriodRosterManager({
     }
   };
 
+  const handleShareWholePeriod = async (shouldShare) => {
+    const targetUid = shareTargetUid || coTeachers[0]?.uid;
+    if (!targetUid) {
+      alert("Select a co-teacher from your school first.");
+      return;
+    }
+    if (myOwnedPeriodStudents.length === 0) {
+      alert(`You don't have any students in Period ${selectedPeriod} to share.`);
+      return;
+    }
+    setSharingBusy(true);
+    setShareStatusMsg("");
+    try {
+      await bulkShareStudents(
+        workspaceId,
+        activeYear.id,
+        myOwnedPeriodStudents.map((s) => s.id),
+        targetUid,
+        shouldShare,
+        demoMode
+      );
+      const tName = getTeacherLabel(workspace, targetUid);
+      setShareStatusMsg(
+        shouldShare
+          ? `Shared ${myOwnedPeriodStudents.length} Period ${selectedPeriod} student(s) with ${tName}.`
+          : `Removed ${tName}'s shared access to Period ${selectedPeriod}.`
+      );
+    } catch (err) {
+      alert("Could not update sharing: " + err.message);
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+
+  const handleToggleStudentShare = async (stu, targetUid) => {
+    const current = Array.isArray(stu.sharedWithUids) ? stu.sharedWithUids : [];
+    const isShared = current.includes(targetUid);
+    const next = isShared
+      ? current.filter((id) => id !== targetUid)
+      : [...current, targetUid];
+    await updateStudent(
+      workspaceId,
+      activeYear.id,
+      stu.id,
+      { sharedWithUids: next },
+      demoMode
+    );
+    if (shareModalStudent?.id === stu.id) {
+      setShareModalStudent({ ...stu, sharedWithUids: next });
+    }
+  };
+
+  const handleReassignStudentTeacher = async (stu, newTeacherUid) => {
+    const newName = getTeacherLabel(workspace, newTeacherUid);
+    await updateStudent(
+      workspaceId,
+      activeYear.id,
+      stu.id,
+      { teacherUid: newTeacherUid, teacherName: newName },
+      demoMode
+    );
+    setShareModalStudent((prev) =>
+      prev && prev.id === stu.id
+        ? { ...prev, teacherUid: newTeacherUid, teacherName: newName }
+        : prev
+    );
+  };
+
   return (
     <div className="space-y-5">
-      {/* 6 Period Tabs */}
+      {/* School Scope Switcher & 6 Period Tabs */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -372,10 +499,54 @@ export default function PeriodRosterManager({
               {activeYear.label} — Class Rosters (Periods 1–6)
             </h2>
             <p className="text-xs text-slate-500">
-              Upload or manage First Name, Last Name, Student ID, Gender, and Grade Level for each period.
+              Manage your own students by default, switch to All School Students anytime, or share students with co-teachers at your school.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* My Students vs All School Toggle */}
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setRosterScope("mine");
+                  setFilterTeacherUid("ALL");
+                }}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  rosterScope === "mine"
+                    ? "bg-[#0f4c81] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                My Students
+              </button>
+              <button
+                type="button"
+                onClick={() => setRosterScope("school")}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  rosterScope === "school"
+                    ? "bg-[#0f4c81] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All School ({(students || []).filter((s) => s.active !== false).length})
+              </button>
+            </div>
+
+            {rosterScope === "school" && schoolTeachers.length > 1 && (
+              <select
+                value={filterTeacherUid}
+                onChange={(e) => setFilterTeacherUid(e.target.value)}
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
+              >
+                <option value="ALL">All Teachers</option>
+                {schoolTeachers.map((t) => (
+                  <option key={t.uid} value={t.uid}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <button
               type="button"
               onClick={() =>
@@ -383,7 +554,7 @@ export default function PeriodRosterManager({
               }
               className="text-xs border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
             >
-              Download CSV Template
+              CSV Template
             </button>
             <button
               type="button"
@@ -391,10 +562,53 @@ export default function PeriodRosterManager({
               disabled={periodStudents.length === 0}
               className="text-xs border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
             >
-              Export Period {selectedPeriod} CSV
+              Export CSV
             </button>
           </div>
         </div>
+
+        {/* Share Period With Co-Teacher Bar */}
+        {coTeachers.length > 0 && (
+          <div className="bg-sky-50/70 border border-sky-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-sky-900">
+                Share Period {selectedPeriod} with Co-Teacher:
+              </span>
+              <select
+                value={shareTargetUid || coTeachers[0]?.uid || ""}
+                onChange={(e) => setShareTargetUid(e.target.value)}
+                className="border border-sky-300 rounded-lg px-2 py-1 text-xs bg-white font-semibold"
+              >
+                {coTeachers.map((t) => (
+                  <option key={t.uid} value={t.uid}>
+                    {t.name} ({t.email || "Teacher"})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={sharingBusy || myOwnedPeriodStudents.length === 0}
+                onClick={() => handleShareWholePeriod(true)}
+                className="px-2.5 py-1 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-40 text-white font-bold"
+              >
+                Share Period
+              </button>
+              <button
+                type="button"
+                disabled={sharingBusy || myOwnedPeriodStudents.length === 0}
+                onClick={() => handleShareWholePeriod(false)}
+                className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 font-semibold"
+              >
+                Unshare
+              </button>
+            </div>
+            {shareStatusMsg && (
+              <span className="font-semibold text-emerald-700">
+                {shareStatusMsg}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {periodsConfig.map((p) => {
@@ -1001,7 +1215,30 @@ export default function PeriodRosterManager({
                       className={!isActive ? "opacity-50 bg-slate-50" : ""}
                     >
                       <td className="py-2.5 px-4 font-semibold text-[17px] text-slate-900">
-                        {stu.lastName}, {stu.firstName}
+                        <div>
+                          {stu.lastName}, {stu.firstName}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {getTeacherLabel(
+                              workspace,
+                              getStudentOwnerUid(stu, workspace),
+                              stu.teacherName
+                            )}
+                          </span>
+                          {isStudentSharedWith(stu, currentTeacherUid, workspace) && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
+                              Shared With Me
+                            </span>
+                          )}
+                          {isStudentOwnedBy(stu, currentTeacherUid, workspace) &&
+                            Array.isArray(stu.sharedWithUids) &&
+                            stu.sharedWithUids.length > 0 && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                                Shared ({stu.sharedWithUids.length})
+                              </span>
+                            )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
                         {stu.studentId || "—"}
@@ -1058,7 +1295,16 @@ export default function PeriodRosterManager({
                           {isActive ? "Active" : "Inactive"}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 text-right space-x-2.5">
+                      <td className="py-2.5 px-4 text-right space-x-2.5 whitespace-nowrap">
+                        {coTeachers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShareModalStudent(stu)}
+                            className="text-xs text-indigo-700 hover:underline font-semibold"
+                          >
+                            Share
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => startEditStudent(stu)}
@@ -1095,6 +1341,109 @@ export default function PeriodRosterManager({
           </div>
         )}
       </div>
+
+      {/* Individual Student Sharing / Reassign Modal */}
+      {shareModalStudent && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Share Student — {shareModalStudent.firstName}{" "}
+                  {shareModalStudent.lastName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Primary Teacher:{" "}
+                  <strong>
+                    {getTeacherLabel(
+                      workspace,
+                      getStudentOwnerUid(shareModalStudent, workspace),
+                      shareModalStudent.teacherName
+                    )}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareModalStudent(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-700">
+                Share Access With School Co-Teachers
+              </div>
+              <div className="space-y-1.5">
+                {schoolTeachers
+                  .filter(
+                    (t) =>
+                      t.uid !== getStudentOwnerUid(shareModalStudent, workspace)
+                  )
+                  .map((t) => {
+                    const isShared = (
+                      shareModalStudent.sharedWithUids || []
+                    ).includes(t.uid);
+                    return (
+                      <label
+                        key={t.uid}
+                        className="flex items-center justify-between gap-2 border border-slate-200 rounded-xl px-3 py-2 text-xs cursor-pointer hover:bg-slate-50"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {t.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {t.email}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={isShared}
+                          onChange={() =>
+                            handleToggleStudentShare(shareModalStudent, t.uid)
+                          }
+                          className="w-4 h-4 rounded text-[#0f4c81]"
+                        />
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 pt-3 space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Transfer Primary Teacher (if student changed classes)
+              </label>
+              <select
+                value={getStudentOwnerUid(shareModalStudent, workspace)}
+                onChange={(e) =>
+                  handleReassignStudentTeacher(shareModalStudent, e.target.value)
+                }
+                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+              >
+                {schoolTeachers.map((t) => (
+                  <option key={t.uid} value={t.uid}>
+                    {t.name} ({t.email || "Teacher"})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShareModalStudent(null)}
+                className="px-4 py-2 rounded-xl bg-[#0f4c81] text-white text-xs font-bold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

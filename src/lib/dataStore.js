@@ -27,7 +27,7 @@ import {
   isSuperAdminEmail,
 } from "./defaults";
 
-const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v2";
+const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v3";
 const demoListeners = new Set();
 
 function notifyDemoListeners() {
@@ -64,6 +64,9 @@ function createInitialDemoState() {
       gender: "Female",
       gradeLevel: "7",
       group: "Group A",
+      teacherUid: "demo-admin",
+      teacherName: "Coach Cross",
+      sharedWithUids: [],
       active: true,
       createdAt: Date.now(),
     },
@@ -76,6 +79,9 @@ function createInitialDemoState() {
       gender: "Male",
       gradeLevel: "7",
       group: "Group A",
+      teacherUid: "demo-admin",
+      teacherName: "Coach Cross",
+      sharedWithUids: ["demo-teacher-2"],
       active: true,
       createdAt: Date.now(),
     },
@@ -88,6 +94,9 @@ function createInitialDemoState() {
       gender: "Female",
       gradeLevel: "7",
       group: "Group B",
+      teacherUid: "demo-admin",
+      teacherName: "Coach Cross",
+      sharedWithUids: [],
       active: true,
       createdAt: Date.now(),
     },
@@ -100,6 +109,9 @@ function createInitialDemoState() {
       gender: "Male",
       gradeLevel: "7",
       group: "Group B",
+      teacherUid: "demo-admin",
+      teacherName: "Coach Cross",
+      sharedWithUids: [],
       active: true,
       createdAt: Date.now(),
     },
@@ -112,6 +124,9 @@ function createInitialDemoState() {
       gender: "Female",
       gradeLevel: "8",
       group: "Group A",
+      teacherUid: "demo-teacher-2",
+      teacherName: "Coach Martinez",
+      sharedWithUids: [],
       active: true,
       createdAt: Date.now(),
     },
@@ -124,6 +139,9 @@ function createInitialDemoState() {
       gender: "Male",
       gradeLevel: "8",
       group: "Group A",
+      teacherUid: "demo-teacher-2",
+      teacherName: "Coach Martinez",
+      sharedWithUids: [],
       active: true,
       createdAt: Date.now(),
     },
@@ -350,12 +368,19 @@ function createInitialDemoState() {
     workspaces: [
       {
         id: ws1Id,
-        name: "Menifee Valley PE — Coach Cross",
+        name: "Menifee Valley Middle School",
         schoolName: "Menifee Valley Middle School",
         ownerUid: "demo-admin",
-        teacherUids: ["demo-admin"],
+        teacherUids: ["demo-admin", "demo-teacher-2"],
         suspendedUids: [],
-        teacherEmails: { "demo-admin": "ddprophoto@gmail.com" },
+        teacherEmails: {
+          "demo-admin": "ddprophoto@gmail.com",
+          "demo-teacher-2": "coach.martinez@menifeeusd.org",
+        },
+        teacherNames: {
+          "demo-admin": "Coach Cross",
+          "demo-teacher-2": "Coach Martinez",
+        },
         pendingTeacherEmails: [],
         joinCode: "DEMO26",
         themeColor: "#0f4c81",
@@ -365,12 +390,13 @@ function createInitialDemoState() {
       },
       {
         id: ws2Id,
-        name: "Bell Mountain PE — Coach Martinez",
+        name: "Bell Mountain Middle School",
         schoolName: "Bell Mountain Middle School",
         ownerUid: "demo-teacher-2",
         teacherUids: ["demo-teacher-2"],
         suspendedUids: [],
         teacherEmails: { "demo-teacher-2": "coach.martinez@menifeeusd.org" },
+        teacherNames: { "demo-teacher-2": "Coach Martinez" },
         pendingTeacherEmails: [],
         joinCode: "BELL26",
         themeColor: "#065f46",
@@ -510,6 +536,11 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     if (cleanEmail && data?.teacherEmails?.[user.uid] !== cleanEmail) {
       updates[`teacherEmails.${user.uid}`] = cleanEmail;
     }
+    const preferredName =
+      user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "");
+    if (preferredName && !data?.teacherNames?.[user.uid]) {
+      updates[`teacherNames.${user.uid}`] = preferredName;
+    }
     if (Object.keys(updates).length > 0) {
       await updateDoc(doc(db, "workspaces", d.id), updates);
     }
@@ -527,16 +558,20 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     if (!pendingSnap.empty) {
       const d = pendingSnap.docs[0];
       const data = d.data() || {};
+      const preferredName =
+        user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
       await updateDoc(doc(db, "workspaces", d.id), {
         teacherUids: arrayUnion(user.uid),
         pendingTeacherEmails: arrayRemove(cleanEmail),
         [`teacherEmails.${user.uid}`]: cleanEmail,
+        [`teacherNames.${user.uid}`]: preferredName,
       });
       return {
         id: d.id,
         ...data,
         teacherUids: Array.from(new Set([...(data.teacherUids || []), user.uid])),
         teacherEmails: { ...data.teacherEmails, [user.uid]: cleanEmail },
+        teacherNames: { ...data.teacherNames, [user.uid]: preferredName },
       };
     }
   }
@@ -550,6 +585,7 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     teacherUids: [user.uid],
     suspendedUids: [],
     teacherEmails: cleanEmail ? { [user.uid]: cleanEmail } : {},
+    teacherNames: { [user.uid]: displayName },
     pendingTeacherEmails: [],
     joinCode: generateJoinCode(),
     themeColor: "#0f4c81",
@@ -586,9 +622,12 @@ export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {
   }
   const wsDoc = snap.docs[0];
   const cleanEmail = String(user.email || "").trim().toLowerCase();
+  const preferredName =
+    user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
   await updateDoc(doc(db, "workspaces", wsDoc.id), {
     teacherUids: arrayUnion(user.uid),
     ...(cleanEmail ? { [`teacherEmails.${user.uid}`]: cleanEmail } : {}),
+    [`teacherNames.${user.uid}`]: preferredName,
   });
   return { id: wsDoc.id, ...wsDoc.data() };
 }
@@ -1030,6 +1069,11 @@ export async function addStudent(
     gender: String(studentData.gender || "").trim(),
     gradeLevel: String(studentData.gradeLevel || "").trim(),
     group: String(studentData.group || "").trim(),
+    teacherUid: String(studentData.teacherUid || "").trim(),
+    teacherName: String(studentData.teacherName || "").trim(),
+    sharedWithUids: Array.isArray(studentData.sharedWithUids)
+      ? studentData.sharedWithUids
+      : [],
     active: studentData.active !== false,
   };
 
@@ -1068,8 +1112,11 @@ export async function bulkImportStudents(
   periodNumber,
   parsedRows,
   existingPeriodStudents = [],
-  demoMode = false
+  demoMode = false,
+  teacherInfo = {}
 ) {
+  const ownerUid = String(teacherInfo?.uid || "").trim();
+  const ownerName = String(teacherInfo?.name || "").trim();
   const existingByStudentId = new Map();
   existingPeriodStudents.forEach((s) => {
     const sid = String(s.studentId || "").trim().toLowerCase();
@@ -1096,6 +1143,9 @@ export async function bulkImportStudents(
             gender: row.gender || list[idx].gender,
             gradeLevel: row.gradeLevel || list[idx].gradeLevel,
             group: row.group || list[idx].group || "",
+            ...(ownerUid && !list[idx].teacherUid
+              ? { teacherUid: ownerUid, teacherName: ownerName }
+              : {}),
             active: true,
           };
           updatedCount += 1;
@@ -1110,6 +1160,9 @@ export async function bulkImportStudents(
           gender: row.gender || "",
           gradeLevel: row.gradeLevel || "",
           group: row.group || "",
+          teacherUid: ownerUid,
+          teacherName: ownerName,
+          sharedWithUids: [],
           active: true,
           createdAt: Date.now(),
         });
@@ -1144,6 +1197,9 @@ export async function bulkImportStudents(
           gender: row.gender || match.gender,
           gradeLevel: row.gradeLevel || match.gradeLevel,
           group: row.group || match.group || "",
+          ...(ownerUid && !match.teacherUid
+            ? { teacherUid: ownerUid, teacherName: ownerName }
+            : {}),
           active: true,
         });
         updatedCount += 1;
@@ -1157,6 +1213,9 @@ export async function bulkImportStudents(
           gender: row.gender || "",
           gradeLevel: row.gradeLevel || "",
           group: row.group || "",
+          teacherUid: ownerUid,
+          teacherName: ownerName,
+          sharedWithUids: [],
           active: true,
           createdAt: serverTimestamp(),
         });
@@ -1167,6 +1226,62 @@ export async function bulkImportStudents(
   }
 
   return { addedCount, updatedCount };
+}
+
+export async function bulkShareStudents(
+  workspaceId,
+  yearId,
+  studentIds,
+  targetTeacherUid,
+  shouldShare = true,
+  demoMode = false
+) {
+  if (!targetTeacherUid || !Array.isArray(studentIds) || studentIds.length === 0) {
+    return;
+  }
+
+  if (demoMode) {
+    const idSet = new Set(studentIds);
+    const state = readDemoState();
+    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map(
+      (s) => {
+        if (!idSet.has(s.id)) return s;
+        const cur = Array.isArray(s.sharedWithUids) ? s.sharedWithUids : [];
+        return {
+          ...s,
+          sharedWithUids: shouldShare
+            ? Array.from(new Set([...cur, targetTeacherUid]))
+            : cur.filter((id) => id !== targetTeacherUid),
+        };
+      }
+    );
+    writeDemoState(state);
+    return;
+  }
+
+  for (let i = 0; i < studentIds.length; i += 15) {
+    const chunk = studentIds.slice(i, i + 15);
+    const batch = writeBatch(db);
+    chunk.forEach((stuId) => {
+      batch.update(
+        doc(
+          db,
+          "workspaces",
+          workspaceId,
+          "schoolYears",
+          yearId,
+          "students",
+          stuId
+        ),
+        {
+          sharedWithUids: shouldShare
+            ? arrayUnion(targetTeacherUid)
+            : arrayRemove(targetTeacherUid),
+        }
+      );
+    });
+    await batch.commit();
+  }
 }
 
 export async function updateStudent(
@@ -1326,6 +1441,8 @@ export async function createActivity(
     studentIds: Array.isArray(activityPayload.studentIds)
       ? activityPayload.studentIds
       : [],
+    teacherUid: String(activityPayload.teacherUid || "").trim(),
+    teacherName: String(activityPayload.teacherName || "").trim(),
     status: "in_progress",
     results: activityPayload.results || {},
   };

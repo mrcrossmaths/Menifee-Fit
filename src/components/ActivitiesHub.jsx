@@ -10,6 +10,10 @@ import {
   generateId,
 } from "../lib/defaults";
 import { getTodayIsoDate } from "../lib/formatters";
+import {
+  getTeacherLabel,
+  isStudentInMyScope,
+} from "../lib/schoolHelpers";
 import ActivityRunner from "./ActivityRunner";
 
 export default function ActivitiesHub({
@@ -20,10 +24,13 @@ export default function ActivitiesHub({
   selectedPeriod = 1,
   onSelectPeriod,
   onGoToRosters,
+  currentTeacherUid = "",
+  currentTeacherName = "",
   demoMode = false,
 }) {
   const [openActivityId, setOpenActivityId] = useState(null);
   const [showBuilder, setShowBuilder] = useState(false);
+  const [scope, setScope] = useState("mine"); // "mine" | "school"
 
   const exercises = useMemo(
     () =>
@@ -80,9 +87,19 @@ export default function ActivitiesHub({
     [periodsConfig, selectedPeriod]
   );
 
+  const scopedStudents = useMemo(() => {
+    const list = Array.isArray(students) ? students : [];
+    if (scope === "mine") {
+      return list.filter((s) =>
+        isStudentInMyScope(s, currentTeacherUid, workspace)
+      );
+    }
+    return list;
+  }, [students, scope, currentTeacherUid, workspace]);
+
   const activePeriodStudents = useMemo(
     () =>
-      (Array.isArray(students) ? students : [])
+      scopedStudents
         .filter(
           (s) => Number(s.period) === Number(selectedPeriod) && s.active !== false
         )
@@ -91,7 +108,7 @@ export default function ActivitiesHub({
             `${b.lastName || ""} ${b.firstName || ""}`
           )
         ),
-    [students, selectedPeriod]
+    [scopedStudents, selectedPeriod]
   );
 
   const availableGroups = useMemo(() => {
@@ -134,15 +151,26 @@ export default function ActivitiesHub({
     customStudentIds,
   ]);
 
+  const scopedActivities = useMemo(() => {
+    const list = Array.isArray(activities) ? activities : [];
+    if (scope === "mine" && currentTeacherUid) {
+      return list.filter((a) => {
+        const owner = a.teacherUid || workspace?.ownerUid || "";
+        return !owner || owner === currentTeacherUid;
+      });
+    }
+    return list;
+  }, [activities, scope, currentTeacherUid, workspace?.ownerUid]);
+
   const periodActivities = useMemo(() => {
-    return (Array.isArray(activities) ? activities : []).filter((a) => {
+    return scopedActivities.filter((a) => {
       if (Number(a.period) !== Number(selectedPeriod)) return false;
       if (filterExerciseId !== "ALL" && a.exerciseId !== filterExerciseId) {
         return false;
       }
       return true;
     });
-  }, [activities, selectedPeriod, filterExerciseId]);
+  }, [scopedActivities, selectedPeriod, filterExerciseId]);
 
   const openActivity = useMemo(
     () => (activities || []).find((a) => a.id === openActivityId) || null,
@@ -264,6 +292,8 @@ export default function ActivitiesHub({
           selectionMode,
           selectedGroups: selectionMode === "group" ? selectedGroups : [],
           studentIds: resolvedStudentIds,
+          teacherUid: currentTeacherUid,
+          teacherName: currentTeacherName,
           results: {},
         },
         demoMode
@@ -290,22 +320,54 @@ export default function ActivitiesHub({
               Select a period to create a new Count or Timed activity, or resume a saved session.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowBuilder((v) => !v)}
-            className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
-          >
-            {showBuilder ? "Hide Activity Creator" : "+ New Activity"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setScope("mine");
+                  setCustomStudentIds([]);
+                }}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  scope === "mine"
+                    ? "bg-[#0f4c81] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                My Classes
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScope("school");
+                  setCustomStudentIds([]);
+                }}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                  scope === "school"
+                    ? "bg-[#0f4c81] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                All School
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBuilder((v) => !v)}
+              className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
+            >
+              {showBuilder ? "Hide Activity Creator" : "+ New Activity"}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
           {periodsConfig.map((p) => {
             const isSelected = p.number === selectedPeriod;
-            const stuCount = (students || []).filter(
+            const stuCount = scopedStudents.filter(
               (s) => Number(s.period) === p.number && s.active !== false
             ).length;
-            const actCount = (activities || []).filter(
+            const actCount = scopedActivities.filter(
               (a) => Number(a.period) === p.number
             ).length;
             return (
@@ -731,7 +793,15 @@ export default function ActivitiesHub({
                       </span>
                     </div>
                     <div className="text-xs text-slate-500">
-                      {act.date} • {act.exerciseName} •{" "}
+                      {act.date} • {act.exerciseName}
+                      {act.teacherUid || act.teacherName
+                        ? ` • ${getTeacherLabel(
+                            workspace,
+                            act.teacherUid,
+                            act.teacherName
+                          )}`
+                        : ""}{" "}
+                      •{" "}
                       <strong>
                         {recorded} / {total}
                       </strong>{" "}

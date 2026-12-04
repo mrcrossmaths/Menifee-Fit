@@ -10,11 +10,18 @@ import {
   downloadCsv,
   formatDuration,
   formatScoreValue,
+  normalizeGender,
 } from "../lib/formatters";
 import {
   buildClassActivitySummary,
   buildStudentProgressSnapshot,
 } from "../lib/reportUtils";
+import {
+  getSchoolTeachers,
+  getStudentOwnerUid,
+  getTeacherLabel,
+  isStudentInMyScope,
+} from "../lib/schoolHelpers";
 import StudentProgressCard from "./StudentProgressCard";
 import BatchReportViewer from "./BatchReportViewer";
 
@@ -27,12 +34,22 @@ export default function ReportsView({
   activities = [],
   selectedPeriod = 1,
   onSelectPeriod,
+  currentTeacherUid = "",
   demoMode = false,
 }) {
-  const [subTab, setSubTab] = useState("classSummary"); // classSummary | studentReports | matrix | studentHistory
+  const [subTab, setSubTab] = useState("classSummary"); // classSummary | studentReports | schoolRankings | matrix | studentHistory
+  const [teacherScope, setTeacherScope] = useState("mine"); // "mine" | "school"
+  const [teacherFilterUid, setTeacherFilterUid] = useState("ALL");
   const [periodFilter, setPeriodFilter] = useState(String(selectedPeriod || 1)); // "ALL" | "1".."6"
   const [scoreMode, setScoreMode] = useState("latest"); // "latest" | "best"
   const [searchQuery, setSearchQuery] = useState("");
+
+  // School Rankings (Gender & Grade) state
+  const [rankExerciseId, setRankExerciseId] = useState("");
+  const [rankScoreMode, setRankScoreMode] = useState("best"); // "best" | "latest"
+  const [rankGenderFilter, setRankGenderFilter] = useState("ALL");
+  const [rankGradeFilter, setRankGradeFilter] = useState("ALL");
+  const [rankSortOrder, setRankSortOrder] = useState("overall"); // "overall" | "gradeGender"
 
   // Class Summary per Activity state
   const [summaryMode, setSummaryMode] = useState("activity"); // "activity" | "exercise"
@@ -65,6 +82,22 @@ export default function ReportsView({
   const brandColor = workspace?.themeColor || "#0f4c81";
   const logoDataUrl = workspace?.logoDataUrl || "";
 
+  const schoolTeachers = useMemo(
+    () => getSchoolTeachers(workspace),
+    [workspace]
+  );
+
+  const availableGrades = useMemo(() => {
+    const set = new Set();
+    (Array.isArray(students) ? students : []).forEach((s) => {
+      const g = String(s.gradeLevel || "").trim();
+      if (g) set.add(g);
+    });
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true })
+    );
+  }, [students]);
+
   useEffect(() => {
     if (!selectedSummaryExerciseId && exercises[0]?.id) {
       setSelectedSummaryExerciseId(exercises[0].id);
@@ -72,7 +105,10 @@ export default function ReportsView({
     if (!reportExerciseId && exercises[0]?.id) {
       setReportExerciseId(exercises[0].id);
     }
-  }, [exercises, selectedSummaryExerciseId, reportExerciseId]);
+    if (!rankExerciseId && exercises[0]?.id) {
+      setRankExerciseId(exercises[0].id);
+    }
+  }, [exercises, selectedSummaryExerciseId, reportExerciseId, rankExerciseId]);
 
   useEffect(() => {
     if (periodFilter !== "ALL") {
@@ -85,13 +121,29 @@ export default function ReportsView({
     return subscribeReportBatches(workspace.id, setSavedBatches, demoMode);
   }, [workspace?.id, demoMode]);
 
-  // Activities filtered by selected period
+  // Activities filtered by selected period and teacher scope
   const periodFilteredActivities = useMemo(() => {
-    return (Array.isArray(activities) ? activities : []).filter(
-      (a) =>
-        periodFilter === "ALL" || Number(a.period) === Number(periodFilter)
-    );
-  }, [activities, periodFilter]);
+    return (Array.isArray(activities) ? activities : []).filter((a) => {
+      if (periodFilter !== "ALL" && Number(a.period) !== Number(periodFilter)) {
+        return false;
+      }
+      if (teacherScope === "mine" && currentTeacherUid) {
+        const owner = a.teacherUid || workspace?.ownerUid || "";
+        if (owner && owner !== currentTeacherUid) return false;
+      } else if (teacherScope === "school" && teacherFilterUid !== "ALL") {
+        const owner = a.teacherUid || workspace?.ownerUid || "";
+        if (owner !== teacherFilterUid) return false;
+      }
+      return true;
+    });
+  }, [
+    activities,
+    periodFilter,
+    teacherScope,
+    teacherFilterUid,
+    currentTeacherUid,
+    workspace?.ownerUid,
+  ]);
 
   // Default selectedActivityId to most recent matching activity
   useEffect(() => {
@@ -126,6 +178,13 @@ export default function ReportsView({
     const q = searchQuery.trim().toLowerCase();
     return (Array.isArray(students) ? students : [])
       .filter((s) => {
+        if (teacherScope === "mine") {
+          if (!isStudentInMyScope(s, currentTeacherUid, workspace)) return false;
+        } else if (teacherFilterUid !== "ALL") {
+          if (getStudentOwnerUid(s, workspace) !== teacherFilterUid) {
+            return false;
+          }
+        }
         if (periodFilter !== "ALL" && Number(s.period) !== Number(periodFilter)) {
           return false;
         }
@@ -143,7 +202,215 @@ export default function ReportsView({
           `${b.lastName || ""} ${b.firstName || ""}`
         );
       });
-  }, [students, periodFilter, searchQuery]);
+  }, [
+    students,
+    teacherScope,
+    teacherFilterUid,
+    currentTeacherUid,
+    workspace,
+    periodFilter,
+    searchQuery,
+  ]);
+
+  // School-Wide (or Scoped) Rankings by Exercise, Gender & Grade Level
+  const selectedRankExercise = useMemo(
+    () => exercises.find((e) => e.id === rankExerciseId) || exercises[0],
+    [exercises, rankExerciseId]
+  );
+
+  const schoolRankingData = useMemo(() => {
+    if (!selectedRankExercise) {
+      return { isTimed: false, unit: "", rows: [], breakdownCards: [] };
+    }
+    const exId = selectedRankExercise.id;
+    const isTimed = selectedRankExercise.defaultType === "time";
+    const unit = selectedRankExercise.unit || "";
+
+    // Gather best or latest score for each student across ALL activities for this exercise
+    const chronological = [...(activities || [])]
+      .filter((a) => a.exerciseId === exId)
+      .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+
+    const scoreByStudentId = new Map();
+    chronological.forEach((act) => {
+      const actTimed = act.activityType === "time";
+      Object.entries(act.results || {}).forEach(([stuId, res]) => {
+        if (!res || res.status !== "recorded") return;
+        const val = actTimed
+          ? Number(res.timeMs) > 0
+            ? Number(res.timeMs)
+            : null
+          : res.count !== null && res.count !== undefined && res.count !== ""
+          ? Number(res.count)
+          : null;
+        if (val === null || Number.isNaN(val)) return;
+
+        const prev = scoreByStudentId.get(stuId);
+        if (!prev) {
+          scoreByStudentId.set(stuId, {
+            value: val,
+            date: act.date || "",
+            isTimed: actTimed,
+            unit: act.unit || unit,
+          });
+          return;
+        }
+        if (rankScoreMode === "latest") {
+          scoreByStudentId.set(stuId, {
+            value: val,
+            date: act.date || "",
+            isTimed: actTimed,
+            unit: act.unit || unit,
+          });
+          return;
+        }
+        // Personal Best
+        const isBetter = actTimed ? val < prev.value : val > prev.value;
+        if (isBetter) {
+          scoreByStudentId.set(stuId, {
+            value: val,
+            date: act.date || "",
+            isTimed: actTimed,
+            unit: act.unit || unit,
+          });
+        }
+      });
+    });
+
+    const q = searchQuery.trim().toLowerCase();
+    const rawRows = (Array.isArray(students) ? students : [])
+      .filter((s) => {
+        if (teacherScope === "mine") {
+          if (!isStudentInMyScope(s, currentTeacherUid, workspace)) return false;
+        } else if (teacherFilterUid !== "ALL") {
+          if (getStudentOwnerUid(s, workspace) !== teacherFilterUid) {
+            return false;
+          }
+        }
+        if (periodFilter !== "ALL" && Number(s.period) !== Number(periodFilter)) {
+          return false;
+        }
+        const normGen = normalizeGender(s.gender);
+        if (rankGenderFilter !== "ALL" && normGen !== rankGenderFilter) {
+          return false;
+        }
+        if (
+          rankGradeFilter !== "ALL" &&
+          String(s.gradeLevel || "").trim() !== rankGradeFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${s.firstName || ""} ${s.lastName || ""} ${
+            s.studentId || ""
+          } ${s.gradeLevel || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return scoreByStudentId.has(s.id);
+      })
+      .map((s) => {
+        const hit = scoreByStudentId.get(s.id);
+        const normGen = normalizeGender(s.gender) || "Unspecified";
+        const gradeStr = String(s.gradeLevel || "").trim() || "—";
+        return {
+          id: s.id,
+          firstName: s.firstName || "",
+          lastName: s.lastName || "",
+          studentId: s.studentId || "",
+          gender: normGen,
+          gradeLevel: gradeStr,
+          period: s.period,
+          teacherName: getTeacherLabel(
+            workspace,
+            getStudentOwnerUid(s, workspace),
+            s.teacherName
+          ),
+          value: hit.value,
+          date: hit.date,
+          isTimed: hit.isTimed,
+          displayScore: hit.isTimed
+            ? formatDuration(hit.value)
+            : `${hit.value}${hit.unit ? ` ${hit.unit}` : ""}`,
+        };
+      });
+
+    // Sort best-first to assign overall ranks and grade+gender ranks
+    const overallSorted = [...rawRows].sort((a, b) =>
+      isTimed ? a.value - b.value : b.value - a.value
+    );
+
+    const groupCounters = {};
+    const groupStats = {};
+    const rankedRows = overallSorted.map((row, idx) => {
+      const ggKey = `${row.gradeLevel}|${row.gender}`;
+      groupCounters[ggKey] = (groupCounters[ggKey] || 0) + 1;
+      if (!groupStats[ggKey]) {
+        groupStats[ggKey] = {
+          key: ggKey,
+          gradeLevel: row.gradeLevel,
+          gender: row.gender,
+          leaderName: `${row.firstName} ${row.lastName}`,
+          leaderScore: row.displayScore,
+          values: [],
+        };
+      }
+      groupStats[ggKey].values.push(row.value);
+      return {
+        ...row,
+        overallRank: idx + 1,
+        groupRank: groupCounters[ggKey],
+      };
+    });
+
+    const displayRows =
+      rankSortOrder === "gradeGender"
+        ? [...rankedRows].sort((a, b) => {
+            const gCmp = a.gradeLevel.localeCompare(b.gradeLevel, undefined, {
+              numeric: true,
+            });
+            if (gCmp !== 0) return gCmp;
+            const genCmp = a.gender.localeCompare(b.gender);
+            if (genCmp !== 0) return genCmp;
+            return a.groupRank - b.groupRank;
+          })
+        : rankedRows;
+
+    const breakdownCards = Object.values(groupStats)
+      .sort((a, b) => {
+        const gCmp = a.gradeLevel.localeCompare(b.gradeLevel, undefined, {
+          numeric: true,
+        });
+        if (gCmp !== 0) return gCmp;
+        return a.gender.localeCompare(b.gender);
+      })
+      .map((grp) => {
+        const avg =
+          grp.values.reduce((sum, v) => sum + v, 0) / grp.values.length;
+        return {
+          ...grp,
+          count: grp.values.length,
+          avgDisplay: isTimed
+            ? formatDuration(avg)
+            : `${Number(avg.toFixed(1))}${unit ? ` ${unit}` : ""}`,
+        };
+      });
+
+    return { isTimed, unit, rows: displayRows, breakdownCards };
+  }, [
+    selectedRankExercise,
+    activities,
+    students,
+    teacherScope,
+    teacherFilterUid,
+    currentTeacherUid,
+    workspace,
+    periodFilter,
+    rankScoreMode,
+    rankGenderFilter,
+    rankGradeFilter,
+    rankSortOrder,
+    searchQuery,
+  ]);
 
   // Class Summary computation
   const selectedActivityObj = useMemo(
@@ -560,18 +827,25 @@ export default function ReportsView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {[
-              { id: "classSummary", label: "Class Summary by Activity" },
+              { id: "classSummary", label: "Class Summary" },
               {
                 id: "studentReports",
-                label: "Individual & Batch Progress Reports",
+                label: "Individual & Batch Reports",
               },
+              { id: "schoolRankings", label: "School Rankings (Gender & Grade)" },
               { id: "matrix", label: "FitnessGram Matrix" },
               { id: "studentHistory", label: "Multi-Year History" },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setSubTab(tab.id)}
+                onClick={() => {
+                  setSubTab(tab.id);
+                  if (tab.id === "schoolRankings") {
+                    setTeacherScope("school");
+                    setPeriodFilter("ALL");
+                  }
+                }}
                 className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
                   subTab === tab.id
                     ? "bg-[#0f4c81] text-white"
@@ -585,6 +859,56 @@ export default function ReportsView({
 
           {subTab !== "studentHistory" && (
             <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeacherScope("mine");
+                    setTeacherFilterUid("ALL");
+                    setBatchSelectedIds([]);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                    teacherScope === "mine"
+                      ? "bg-[#0f4c81] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  My Classes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTeacherScope("school");
+                    setBatchSelectedIds([]);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
+                    teacherScope === "school"
+                      ? "bg-[#0f4c81] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  All School
+                </button>
+              </div>
+
+              {teacherScope === "school" && schoolTeachers.length > 1 && (
+                <select
+                  value={teacherFilterUid}
+                  onChange={(e) => {
+                    setTeacherFilterUid(e.target.value);
+                    setBatchSelectedIds([]);
+                  }}
+                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
+                >
+                  <option value="ALL">All Teachers</option>
+                  {schoolTeachers.map((t) => (
+                    <option key={t.uid} value={t.uid}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 value={periodFilter}
                 onChange={(e) => {
@@ -1192,6 +1516,260 @@ export default function ReportsView({
               />
             </div>
           )}
+        </div>
+      )}
+
+      {/* 2B. SCHOOL-WIDE RANKINGS BY GENDER & GRADE LEVEL */}
+      {subTab === "schoolRankings" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-3 no-print">
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Exercise
+                </label>
+                <select
+                  value={rankExerciseId}
+                  onChange={(e) => setRankExerciseId(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-bold"
+                >
+                  {exercises.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Gender
+                </label>
+                <select
+                  value={rankGenderFilter}
+                  onChange={(e) => setRankGenderFilter(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  <option value="ALL">All Genders</option>
+                  <option value="Female">Female</option>
+                  <option value="Male">Male</option>
+                  <option value="Non-Binary">Non-Binary</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Grade Level
+                </label>
+                <select
+                  value={rankGradeFilter}
+                  onChange={(e) => setRankGradeFilter(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  <option value="ALL">All Grades</option>
+                  {availableGrades.map((g) => (
+                    <option key={g} value={g}>
+                      Grade {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Score Basis
+                </label>
+                <select
+                  value={rankScoreMode}
+                  onChange={(e) => setRankScoreMode(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  <option value="best">Personal Best</option>
+                  <option value="latest">Latest Score</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Order
+                </label>
+                <select
+                  value={rankSortOrder}
+                  onChange={(e) => setRankSortOrder(e.target.value)}
+                  className="border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  <option value="overall">Overall Rank (Best First)</option>
+                  <option value="gradeGender">Group by Grade &amp; Gender</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [
+                    [
+                      "Overall Rank",
+                      "Grade/Gender Rank",
+                      "Student ID",
+                      "Last Name",
+                      "First Name",
+                      "Gender",
+                      "Grade Level",
+                      "Teacher",
+                      "Period",
+                      selectedRankExercise?.name || "Score",
+                      "Date",
+                    ],
+                    ...schoolRankingData.rows.map((r) => [
+                      r.overallRank,
+                      r.groupRank,
+                      r.studentId,
+                      r.lastName,
+                      r.firstName,
+                      r.gender,
+                      r.gradeLevel,
+                      r.teacherName,
+                      r.period,
+                      r.displayScore,
+                      r.date,
+                    ]),
+                  ];
+                  downloadCsv(
+                    `MenifeeFit_${activeYear.label}_Rankings_${(
+                      selectedRankExercise?.name || "Exercise"
+                    ).replace(/\s+/g, "_")}.csv`,
+                    rows
+                  );
+                }}
+                disabled={schoolRankingData.rows.length === 0}
+                className="text-xs bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white font-semibold px-3 py-2 rounded-xl"
+              >
+                Export Rankings CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold px-3 py-2 rounded-xl"
+              >
+                Print Rankings
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-sheet">
+            <BrandReportBanner
+              title={`${
+                teacherScope === "school" ? "All-School" : "My Classes"
+              } Rankings — ${selectedRankExercise?.name || ""}`}
+              subtitle={`${
+                rankScoreMode === "best" ? "Personal Best" : "Latest Score"
+              } • ${
+                rankGenderFilter === "ALL" ? "All Genders" : rankGenderFilter
+              } • ${
+                rankGradeFilter === "ALL"
+                  ? "All Grades"
+                  : `Grade ${rankGradeFilter}`
+              } • ${schoolRankingData.rows.length} student(s) ranked`}
+            />
+
+            {/* Grade × Gender Leaders Summary Strip */}
+            {schoolRankingData.breakdownCards.length > 0 && (
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border-b border-slate-200">
+                {schoolRankingData.breakdownCards.map((card) => (
+                  <div
+                    key={card.key}
+                    className="bg-white rounded-xl border border-slate-200 p-3 space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
+                      <span>
+                        Grade {card.gradeLevel} • {card.gender}
+                      </span>
+                      <span className="text-slate-400">{card.count} stu</span>
+                    </div>
+                    <div className="text-sm font-extrabold text-emerald-700 font-mono">
+                      #1 {card.leaderScore}
+                    </div>
+                    <div className="text-xs font-semibold text-slate-800 truncate">
+                      {card.leaderName}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      Avg: {card.avgDisplay}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {schoolRankingData.rows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No recorded scores found for{" "}
+                <strong>{selectedRankExercise?.name}</strong> with these filters.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                      <th className="py-2.5 px-3">Overall</th>
+                      <th className="py-2.5 px-3">Gr/Gen Rank</th>
+                      <th className="py-2.5 px-3">Student</th>
+                      <th className="py-2.5 px-3">ID</th>
+                      <th className="py-2.5 px-3">Grade</th>
+                      <th className="py-2.5 px-3">Gender</th>
+                      <th className="py-2.5 px-3">Teacher / Per</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3 text-right">Score</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {schoolRankingData.rows.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/70">
+                        <td className="py-2 px-3">
+                          <span
+                            className={`inline-block font-extrabold px-2 py-0.5 rounded-full text-xs ${
+                              r.overallRank === 1
+                                ? "bg-amber-200 text-amber-950"
+                                : r.overallRank === 2
+                                ? "bg-slate-200 text-slate-800"
+                                : r.overallRank === 3
+                                ? "bg-orange-100 text-orange-900"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            #{r.overallRank}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-bold text-[#0f4c81] whitespace-nowrap">
+                          #{r.groupRank} (Gr {r.gradeLevel} {r.gender.charAt(0)})
+                        </td>
+                        <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900 whitespace-nowrap">
+                          {r.lastName}, {r.firstName}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-500">
+                          {r.studentId || "—"}
+                        </td>
+                        <td className="py-2 px-3 font-semibold text-slate-700">
+                          {r.gradeLevel}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">{r.gender}</td>
+                        <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
+                          {r.teacherName} • P{r.period}
+                        </td>
+                        <td className="py-2 px-3 text-slate-500 whitespace-nowrap">
+                          {r.date || "—"}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-extrabold text-sm print:text-xs text-emerald-800 whitespace-nowrap">
+                          {r.displayScore}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

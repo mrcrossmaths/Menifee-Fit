@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { saveActivityResults } from "../lib/dataStore";
 import {
   formatDuration,
@@ -25,8 +25,12 @@ export default function ActivityRunner({
   const [resultsMap, setResultsMap] = useState(() => ({
     ...activity?.results,
   }));
+  const [activityStatus, setActivityStatus] = useState(
+    activity?.status || "in_progress"
+  );
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
 
   // Stopwatch state (for timed events)
@@ -44,17 +48,114 @@ export default function ActivityRunner({
   const inputRefs = useRef({});
   const pointerStartRef = useRef(null);
   const didDragScrollRef = useRef(false);
+  const saveTimerRef = useRef(null);
+  const latestResultsRef = useRef(resultsMap);
+  const latestDirtyRef = useRef(dirty);
+  const latestStatusRef = useRef(activityStatus);
+
+  useEffect(() => {
+    latestResultsRef.current = resultsMap;
+  }, [resultsMap]);
+
+  useEffect(() => {
+    latestDirtyRef.current = dirty;
+  }, [dirty]);
+
+  useEffect(() => {
+    latestStatusRef.current = activityStatus;
+  }, [activityStatus]);
+
+  const flushSave = useCallback(
+    async (overrideResults = null, overrideStatus = null) => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const resultsToSave = overrideResults ?? latestResultsRef.current;
+      const statusToSave = overrideStatus ?? latestStatusRef.current;
+
+      setSaving(true);
+      setSaveError("");
+      try {
+        await saveActivityResults(
+          workspaceId,
+          yearId,
+          activity.id,
+          {
+            results: resultsToSave,
+            status: statusToSave,
+          },
+          demoMode
+        );
+        // Only clear dirty if no newer edits arrived while awaiting save
+        if (latestResultsRef.current === resultsToSave) {
+          setDirty(false);
+        }
+        setSaveMessage("");
+      } catch (err) {
+        console.error("Auto-save failed:", err);
+        setSaveError("Auto-save failed — retrying");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [workspaceId, yearId, activity.id, demoMode]
+  );
 
   // Sync if activity ID changes
   useEffect(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     setResultsMap({ ...activity?.results });
+    setActivityStatus(activity?.status || "in_progress");
     setDirty(false);
+    setSaveError("");
     setSaveMessage("");
     setRunning(false);
     setStartTime(null);
     setElapsedBeforePause(0);
     setSortMode(activity?.activityType === "time" ? "unfinished" : "lastName");
   }, [activity?.id]);
+
+  // Debounced auto-save (1.5s after last tap or keystroke)
+  useEffect(() => {
+    if (!dirty) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      flushSave();
+    }, 1500);
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [dirty, resultsMap, flushSave]);
+
+  // Flush any pending unsaved changes on unmount
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (latestDirtyRef.current) {
+        saveActivityResults(
+          workspaceId,
+          yearId,
+          activity.id,
+          {
+            results: latestResultsRef.current,
+            status: latestStatusRef.current,
+          },
+          demoMode
+        ).catch(() => {});
+      }
+    };
+  }, [workspaceId, yearId, activity.id, demoMode]);
 
   // Stopwatch interval tick (50ms for smooth tenths)
   useEffect(() => {
@@ -261,6 +362,9 @@ export default function ActivityRunner({
     if (!running) return;
     setElapsedBeforePause((prev) => prev + Math.max(0, Date.now() - startTime));
     setRunning(false);
+    if (latestDirtyRef.current) {
+      flushSave();
+    }
   };
 
   const handleResetClock = () => {
@@ -345,6 +449,8 @@ export default function ActivityRunner({
       setElapsedBeforePause(capturedMs);
       setStartTime(null);
       setRunning(false);
+      latestResultsRef.current = nextResults;
+      flushSave(nextResults, latestStatusRef.current);
     }
   };
 
@@ -386,39 +492,17 @@ export default function ActivityRunner({
     setManualEditStudent(null);
   };
 
-  const handleSave = async (nextStatus = activity.status) => {
-    setSaving(true);
-    setSaveMessage("");
-    try {
-      await saveActivityResults(
-        workspaceId,
-        yearId,
-        activity.id,
-        {
-          results: resultsMap,
-          status: nextStatus,
-        },
-        demoMode
-      );
-      setDirty(false);
-      setSaveMessage(
-        nextStatus === "completed"
-          ? "Activity saved & marked Completed!"
-          : "Progress saved (synced locally & cloud)."
-      );
-    } catch (err) {
-      alert("Could not save activity: " + err.message);
-    } finally {
-      setSaving(false);
-    }
+  const handleToggleComplete = async () => {
+    const nextStatus =
+      activityStatus === "completed" ? "in_progress" : "completed";
+    setActivityStatus(nextStatus);
+    latestStatusRef.current = nextStatus;
+    await flushSave(latestResultsRef.current, nextStatus);
   };
 
-  const handleBack = () => {
-    if (
-      dirty &&
-      !confirm("You have unsaved changes. Leave without saving?")
-    ) {
-      return;
+  const handleBack = async () => {
+    if (latestDirtyRef.current) {
+      await flushSave();
     }
     onBack();
   };
@@ -472,24 +556,35 @@ export default function ActivityRunner({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-xs text-slate-600 font-semibold mr-1">
+            <span className="text-xs text-slate-600 font-semibold">
               {recordedCount}/{activityStudents.length} ({progressPct}%)
+            </span>
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                saveError
+                  ? "bg-red-100 text-red-700"
+                  : saving || dirty
+                  ? "bg-sky-100 text-sky-800"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {saveError
+                ? "Retry Save"
+                : saving || dirty
+                ? "Saving..."
+                : "Saved ✓"}
             </span>
             <button
               type="button"
               disabled={saving}
-              onClick={() => handleSave("in_progress")}
-              className="px-2.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs font-bold"
+              onClick={handleToggleComplete}
+              className={`px-2.5 py-1.5 rounded-lg disabled:opacity-50 text-xs font-bold transition ${
+                activityStatus === "completed"
+                  ? "bg-emerald-100 text-emerald-900 border border-emerald-300 hover:bg-emerald-200"
+                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+              }`}
             >
-              {saving ? "Saving..." : dirty ? "Save *" : "Save"}
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave("completed")}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold"
-            >
-              Complete
+              {activityStatus === "completed" ? "Completed ✓" : "Complete"}
             </button>
           </div>
         </div>
@@ -585,8 +680,8 @@ export default function ActivityRunner({
               }}
               className="runner-scroll-area max-h-[calc(100vh-155px)] overflow-y-auto pr-2.5"
             >
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1.5">
-                {displayedStudents.map((stu) => {
+              {(() => {
+                const renderRunnerCard = (stu) => {
                   const res = resultsMap?.[stu.id];
                   const isAbsent = res?.status === "absent";
                   const isExempt = res?.status === "exempt";
@@ -682,8 +777,68 @@ export default function ActivityRunner({
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                };
+
+                const gridClasses =
+                  "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1.5";
+
+                if (sortMode !== "unfinished") {
+                  return (
+                    <div className={gridClasses}>
+                      {displayedStudents.map(renderRunnerCard)}
+                    </div>
+                  );
+                }
+
+                const isStudentDone = (stu) => {
+                  const r = resultsMap?.[stu.id];
+                  return Boolean(
+                    r &&
+                      (Number(r.timeMs) > 0 ||
+                        r.status === "absent" ||
+                        r.status === "exempt")
+                  );
+                };
+
+                const activeRunners = displayedStudents.filter(
+                  (stu) => !isStudentDone(stu)
+                );
+                const finishedRunners = displayedStudents.filter((stu) =>
+                  isStudentDone(stu)
+                );
+
+                return (
+                  <div>
+                    {activeRunners.length > 0 && (
+                      <div className={gridClasses}>
+                        {activeRunners.map(renderRunnerCard)}
+                      </div>
+                    )}
+
+                    {finishedRunners.length > 0 && (
+                      <div
+                        className={
+                          activeRunners.length > 0
+                            ? "mt-10 pt-4 border-t-2 border-dashed border-slate-300 space-y-2"
+                            : "space-y-2"
+                        }
+                      >
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                            Finished / Recorded ({finishedRunners.length})
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Tap a finished runner to undo
+                          </span>
+                        </div>
+                        <div className={gridClasses}>
+                          {finishedRunners.map(renderRunnerCard)}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </>
