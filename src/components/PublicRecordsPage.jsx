@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  fetchAllPublicRecords,
-  fetchPublicRecordBySlugOrId,
-} from "../lib/dataStore";
+import { fetchPublicRecordByAccessCode } from "../lib/dataStore";
+import { normalizeRecordsAccessCode } from "../lib/recordsUtils";
+
+const SESSION_CODE_KEY = "menifee_student_records_code";
 
 function formatShortDate(isoDate) {
   if (!isoDate) return "";
@@ -77,55 +77,73 @@ function genderAccentText(gender) {
   return "text-violet-700";
 }
 
+function readStoredSessionCode() {
+  try {
+    return normalizeRecordsAccessCode(sessionStorage.getItem(SESSION_CODE_KEY));
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredSessionCode(code) {
+  try {
+    if (code) {
+      sessionStorage.setItem(SESSION_CODE_KEY, code);
+    } else {
+      sessionStorage.removeItem(SESSION_CODE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function PublicRecordsPage({
-  initialSchoolKey = "",
   isSignedIn = false,
   onExitPublic,
   demoMode = false,
 }) {
-  const [schoolKey, setSchoolKey] = useState(String(initialSchoolKey || "").trim());
-  const [allSchools, setAllSchools] = useState([]);
+  const [unlockedCode, setUnlockedCode] = useState(() => readStoredSessionCode());
+  const [codeInput, setCodeInput] = useState("");
   const [activeSchool, setActiveSchool] = useState(null);
-  const [schoolSearch, setSchoolSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(readStoredSessionCode()));
+  const [submittingCode, setSubmittingCode] = useState(false);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
 
-  // Student filters inside a school's unique page
+  // Student filters inside their school's records page
   const [selectedExerciseId, setSelectedExerciseId] = useState("ALL");
   const [selectedTeacherUid, setSelectedTeacherUid] = useState("ALL");
   const [selectedPeriod, setSelectedPeriod] = useState("ALL");
   const [selectedGender, setSelectedGender] = useState("ALL");
 
-  // Sync if URL prop changes (e.g. browser back/forward)
+  // Load records whenever unlockedCode or refreshTick changes
   useEffect(() => {
-    setSchoolKey(String(initialSchoolKey || "").trim());
-  }, [initialSchoolKey]);
+    if (!unlockedCode) {
+      setActiveSchool(null);
+      setLoading(false);
+      return;
+    }
 
-  // Load either the requested unique school page OR the School Finder directory
-  useEffect(() => {
     let active = true;
     async function load() {
       setLoading(true);
       setError("");
       try {
-        if (schoolKey) {
-          const found = await fetchPublicRecordBySlugOrId(schoolKey, demoMode);
-          if (!active) return;
-          setActiveSchool(found);
-          // Canonicalize URL to friendly slug if available
-          if (found?.slug && typeof window !== "undefined") {
-            const desiredPath = `/records/${encodeURIComponent(found.slug)}`;
-            if (window.location.pathname !== desiredPath) {
-              window.history.replaceState({}, "", desiredPath);
-            }
-          }
-        } else {
-          const list = await fetchAllPublicRecords(demoMode);
-          if (!active) return;
-          setAllSchools(list);
+        const found = await fetchPublicRecordByAccessCode(
+          unlockedCode,
+          demoMode
+        );
+        if (!active) return;
+        if (!found) {
+          writeStoredSessionCode("");
+          setUnlockedCode("");
           setActiveSchool(null);
+          setError(
+            `No active school records found for code "${unlockedCode}". Please check the School Access Code with your PE teacher.`
+          );
+          return;
         }
+        setActiveSchool(found);
       } catch (err) {
         if (!active) return;
         console.error("Failed loading public records:", err);
@@ -142,9 +160,9 @@ export default function PublicRecordsPage({
     return () => {
       active = false;
     };
-  }, [schoolKey, demoMode, refreshTick]);
+  }, [unlockedCode, demoMode, refreshTick]);
 
-  // Reset per-school filters when switching schools
+  // Reset filters when switching schools
   useEffect(() => {
     setSelectedExerciseId("ALL");
     setSelectedTeacherUid("ALL");
@@ -152,34 +170,47 @@ export default function PublicRecordsPage({
     setSelectedGender("ALL");
   }, [activeSchool?.workspaceId]);
 
-  const openSchoolBoard = (school) => {
-    const key = school?.slug || school?.workspaceId || "";
-    if (!key) return;
-    if (typeof window !== "undefined") {
-      window.history.pushState({}, "", `/records/${encodeURIComponent(key)}`);
+  const handleUnlockByCode = async (e) => {
+    e.preventDefault();
+    const cleanCode = normalizeRecordsAccessCode(codeInput);
+    if (!cleanCode) {
+      setError("Please enter your School Access Code.");
+      return;
     }
-    setActiveSchool(school);
-    setSchoolKey(key);
+
+    setSubmittingCode(true);
+    setError("");
+    try {
+      const found = await fetchPublicRecordByAccessCode(cleanCode, demoMode);
+      if (!found) {
+        setError(
+          `No school records found for code "${cleanCode}". Double-check the code with your PE teacher (or make sure your teacher has enabled public records).`
+        );
+        return;
+      }
+      writeStoredSessionCode(cleanCode);
+      setActiveSchool(found);
+      setUnlockedCode(cleanCode);
+      setCodeInput("");
+    } catch (err) {
+      console.error("Failed verifying school access code:", err);
+      setError(
+        err?.code === "permission-denied"
+          ? "Public school records are not enabled in Firestore rules yet. Ask your administrator to publish the latest firestore.rules."
+          : err?.message || "Could not verify School Access Code."
+      );
+    } finally {
+      setSubmittingCode(false);
+    }
   };
 
-  const openSchoolDirectory = () => {
-    if (typeof window !== "undefined") {
-      window.history.pushState({}, "", "/records");
-    }
-    setSchoolKey("");
+  const handleChangeSchoolCode = () => {
+    writeStoredSessionCode("");
+    setUnlockedCode("");
     setActiveSchool(null);
+    setError("");
+    setCodeInput("");
   };
-
-  const filteredDirectorySchools = useMemo(() => {
-    const q = schoolSearch.trim().toLowerCase();
-    if (!q) return allSchools;
-    return allSchools.filter((s) => {
-      const hay = `${s.schoolName || ""} ${s.subtitle || ""} ${
-        s.slug || ""
-      }`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [allSchools, schoolSearch]);
 
   const exercises = useMemo(
     () => (Array.isArray(activeSchool?.exercises) ? activeSchool.exercises : []),
@@ -234,183 +265,86 @@ export default function PublicRecordsPage({
     [exercises]
   );
 
-  // ---------- Mode 1: School Finder Directory (/records) ----------
-  if (!schoolKey) {
+  // ---------- Gate: Require School Access Code ----------
+  if (!unlockedCode || (!activeSchool && !loading)) {
     return (
-      <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
-        <header
-          className="text-white shadow-md"
-          style={{ backgroundColor: "#0f4c81" }}
-        >
-          <div className="max-w-5xl mx-auto px-4 py-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-xl shrink-0">
-                🏆
-              </div>
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
+          <div
+            className="p-6 text-white space-y-1.5"
+            style={{ backgroundColor: "#0f4c81" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+                Menifee-Fit • Student Records
+              </span>
+              <span className="text-lg">🏆</span>
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight">
+              School PE Records
+            </h1>
+            <p className="text-xs text-sky-100">
+              Enter your school&apos;s access code to view current school, teacher, period, and gender records.
+            </p>
+          </div>
+
+          <div className="p-6 space-y-4">
+            <form onSubmit={handleUnlockByCode} className="space-y-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
-                  Menifee-Fit • Public Student Records
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  School Access Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={codeInput}
+                  onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                  placeholder="Enter code from your PE teacher"
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-mono font-bold uppercase tracking-widest text-center text-slate-900"
+                />
+              </div>
+
+              {error && (
+                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
+                  {error}
                 </div>
-                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
-                  Select Your School
-                </h1>
-              </div>
-            </div>
+              )}
 
-            <div className="flex items-center gap-2">
               <button
-                type="button"
-                onClick={() => setRefreshTick((t) => t + 1)}
-                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition"
+                type="submit"
+                disabled={submittingCode}
+                className="w-full py-3 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white font-bold text-sm shadow-xs transition"
               >
-                Refresh
+                {submittingCode ? "Checking Code..." : "View My School's Records"}
               </button>
-              <button
-                type="button"
-                onClick={onExitPublic}
-                className="px-3.5 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold shadow-xs transition"
-              >
-                {isSignedIn ? "Back to App" : "Teacher Sign In"}
-              </button>
-            </div>
-          </div>
-        </header>
+            </form>
 
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 space-y-5">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">
-                  Find Your School&apos;s PE Records Page
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Choose your school below to view current overall school records, teacher records, period records (1–6), and records by gender—completely anonymous with no student names.
-                </p>
+            {demoMode && (
+              <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-2.5 text-center">
+                Demo Mode School Access Code:{" "}
+                <strong className="font-mono">MVMSPE</strong>
               </div>
-            </div>
-
-            {allSchools.length > 0 && (
-              <input
-                type="text"
-                value={schoolSearch}
-                onChange={(e) => setSchoolSearch(e.target.value)}
-                placeholder="Search by school name..."
-                className="w-full sm:max-w-sm border border-slate-300 rounded-xl px-3.5 py-2 text-sm bg-white"
-              />
             )}
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600 leading-relaxed text-center">
+              <strong>Privacy Protected:</strong> All records are displayed anonymously—no student names are shown.
+            </div>
+
+            <button
+              type="button"
+              onClick={onExitPublic}
+              className="w-full py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold"
+            >
+              {isSignedIn ? "← Back to Menifee-Fit" : "← Teacher Sign In"}
+            </button>
           </div>
-
-          {loading ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm font-semibold text-slate-600">
-              Loading participating schools...
-            </div>
-          ) : error ? (
-            <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl p-5 text-sm space-y-1">
-              <div className="font-bold">Could not load schools</div>
-              <p className="text-xs">{error}</p>
-            </div>
-          ) : filteredDirectorySchools.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
-              <div className="text-2xl">🏫</div>
-              <h3 className="text-base font-bold text-slate-900">
-                {allSchools.length === 0
-                  ? "No Schools Have Published Public Records Yet"
-                  : "No Matching Schools Found"}
-              </h3>
-              <p className="text-xs text-slate-600 max-w-md mx-auto">
-                {allSchools.length === 0
-                  ? "Teachers can enable their school's public records page anytime from Reports & Progress or Logo & Settings."
-                  : "Try clearing your search filter, or ask your PE teacher for your school's direct records link."}
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredDirectorySchools.map((school) => {
-                const teacherCount = Array.isArray(school.teachers)
-                  ? school.teachers.length
-                  : 0;
-                const slug = school.slug || school.workspaceId;
-
-                return (
-                  <button
-                    key={school.workspaceId}
-                    type="button"
-                    onClick={() => openSchoolBoard(school)}
-                    className="text-left bg-white hover:bg-slate-50 rounded-2xl border border-slate-200 shadow-xs hover:shadow-md transition overflow-hidden flex flex-col"
-                  >
-                    <div
-                      className="h-2 w-full"
-                      style={{ backgroundColor: school.themeColor || "#0f4c81" }}
-                    />
-                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        {school.logoDataUrl ? (
-                          <img
-                            src={school.logoDataUrl}
-                            alt={`${school.schoolName} logo`}
-                            className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
-                          />
-                        ) : (
-                          <div
-                            className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-extrabold text-sm shrink-0"
-                            style={{
-                              backgroundColor: school.themeColor || "#0f4c81",
-                            }}
-                          >
-                            {(school.schoolName || "PE").slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-extrabold text-sm text-slate-900 leading-snug">
-                            {school.schoolName}
-                          </div>
-                          {school.subtitle &&
-                            school.subtitle !== school.schoolName && (
-                              <div className="text-xs text-slate-500 truncate mt-0.5">
-                                {school.subtitle}
-                              </div>
-                            )}
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                            {school.schoolYearLabel && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                {school.schoolYearLabel}
-                              </span>
-                            )}
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800">
-                              {teacherCount}{" "}
-                              {teacherCount === 1 ? "Teacher" : "Teachers"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                        <span className="font-mono text-[11px] text-slate-400 truncate">
-                          /records/{slug}
-                        </span>
-                        <span
-                          className="font-bold shrink-0"
-                          style={{ color: school.themeColor || "#0f4c81" }}
-                        >
-                          View Records →
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </main>
-
-        <footer className="py-4 px-4 text-center text-[11px] text-slate-500 border-t border-slate-200 bg-white">
-          Menifee-Fit PE &amp; FitnessGram • Anonymous School Records Directory (No student names displayed)
-        </footer>
+        </div>
       </div>
     );
   }
 
-  // ---------- Mode 2: Unique School Records Page (/records/<slug>) ----------
+  // ---------- Unlocked School Records Board ----------
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
       {/* Branded Public Header for This Specific School */}
@@ -458,10 +392,10 @@ export default function PublicRecordsPage({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={openSchoolDirectory}
+                onClick={handleChangeSchoolCode}
                 className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition"
               >
-                All Schools
+                Change School Code
               </button>
               <button
                 type="button"
@@ -488,28 +422,6 @@ export default function PublicRecordsPage({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-8 text-center text-sm font-semibold text-slate-600">
             Loading school records...
           </div>
-        ) : error ? (
-          <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl p-5 text-sm space-y-2">
-            <div className="font-bold">Could not load records</div>
-            <p className="text-xs">{error}</p>
-          </div>
-        ) : !activeSchool ? (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-8 text-center space-y-3">
-            <div className="text-2xl">🔒</div>
-            <h2 className="text-base font-bold text-slate-900">
-              School Records Page Not Available
-            </h2>
-            <p className="text-xs text-slate-600 max-w-md mx-auto">
-              This school&apos;s public records page is either currently private or the link has changed. Ask your PE teacher to enable public records, or browse participating schools below.
-            </p>
-            <button
-              type="button"
-              onClick={openSchoolDirectory}
-              className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
-            >
-              Browse All Participating Schools
-            </button>
-          </div>
         ) : (
           <>
             {/* Privacy Notice & Last Updated */}
@@ -517,7 +429,7 @@ export default function PublicRecordsPage({
               <span>
                 <strong>Privacy Protected:</strong> All school, teacher, and period records are displayed anonymously—no student names are shown.
               </span>
-              {activeSchool.updatedAt && (
+              {activeSchool?.updatedAt && (
                 <span className="text-slate-500 font-medium shrink-0">
                   Updated {formatUpdatedAt(activeSchool.updatedAt)}
                 </span>
@@ -531,15 +443,15 @@ export default function PublicRecordsPage({
                   Overall School Records
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Top marks for {activeSchool.schoolName} across all participating PE teachers and periods (overall and by gender).
+                  Top marks for {activeSchool?.schoolName} across all participating PE teachers and periods (overall and by gender).
                 </p>
               </div>
 
               {!hasAnyRecordedScore ? (
                 <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-500">
                   No scores have been recorded yet for{" "}
-                  <strong>{activeSchool.schoolName}</strong>
-                  {activeSchool.schoolYearLabel
+                  <strong>{activeSchool?.schoolName}</strong>
+                  {activeSchool?.schoolYearLabel
                     ? ` (${activeSchool.schoolYearLabel})`
                     : ""}
                   . Check back after your next PE assessment!

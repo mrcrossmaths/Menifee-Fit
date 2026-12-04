@@ -9,9 +9,9 @@ import {
 } from "firebase/auth";
 import { auth, isFirebaseConfigured } from "./lib/firebase";
 import {
-  deletePublicRecords,
+  deletePublicRecordsByCode,
   ensureTeacherWorkspace,
-  isPublicRecordsSlugTaken,
+  isRecordsAccessCodeTaken,
   joinWorkspaceByCode,
   resetDemoState,
   submitAccountRequest,
@@ -20,7 +20,7 @@ import {
   subscribeStudents,
   subscribeWorkspace,
   syncPublicRecords,
-  toggleTeacherPublicRecords,
+  toggleTeacherHiddenFromPublicRecords,
   updateWorkspace,
   upsertUserRecord,
 } from "./lib/dataStore";
@@ -33,9 +33,10 @@ import { getTeacherLabel } from "./lib/schoolHelpers";
 import {
   buildPublicRecordsHash,
   computeAnonymousPublicRecords,
-  getOptedInPublicTeacherUids,
-  getPublicRecordsSlug,
-  slugifySchoolName,
+  generateRecordsAccessCode,
+  getHiddenPublicTeacherUids,
+  isSchoolPublicRecordsEnabled,
+  normalizeRecordsAccessCode,
 } from "./lib/recordsUtils";
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
 import ActivitiesHub from "./components/ActivitiesHub";
@@ -91,16 +92,12 @@ function parseReportQueryParam() {
 function parsePublicRecordsRoute() {
   if (typeof window === "undefined") return null;
   const pathname = window.location.pathname || "/";
-  if (pathname === "/records" || pathname === "/records/") {
-    return { schoolKey: "" };
-  }
-  if (pathname.startsWith("/records/")) {
-    const rawKey = pathname.slice("/records/".length).split("/")[0] || "";
-    return { schoolKey: decodeURIComponent(rawKey).trim() };
+  if (pathname === "/records" || pathname.startsWith("/records/")) {
+    return { active: true };
   }
   const params = new URLSearchParams(window.location.search);
   if (params.has("records")) {
-    return { schoolKey: (params.get("records") || "").trim() };
+    return { active: true };
   }
   return null;
 }
@@ -151,8 +148,8 @@ export default function App() {
   const lastSyncedRecordsHashRef = useRef("");
   const [syncingPublicRecords, setSyncingPublicRecords] = useState(false);
   const [togglingPublicRecords, setTogglingPublicRecords] = useState(false);
-  const [settingsSlugDraft, setSettingsSlugDraft] = useState("");
-  const [savingSlug, setSavingSlug] = useState(false);
+  const [settingsRecordsCodeDraft, setSettingsRecordsCodeDraft] = useState("");
+  const [savingRecordsCode, setSavingRecordsCode] = useState(false);
 
   // Navigation & UI state
   const [activeTab, setActiveTab] = useState("activities"); // activities | rosters | setup | reports | admin
@@ -390,29 +387,32 @@ export default function App() {
     currentTeacherUid,
     user?.displayName || ""
   );
-  const optedInPublicTeacherUids = useMemo(
-    () => getOptedInPublicTeacherUids(workspace),
+  const isSchoolPublicRecordsLive = useMemo(
+    () => isSchoolPublicRecordsEnabled(workspace),
     [workspace]
   );
-  const isMyRecordsPublic = Boolean(
-    currentTeacherUid && optedInPublicTeacherUids.includes(currentTeacherUid)
+  const publicRecordsCode = useMemo(
+    () => normalizeRecordsAccessCode(workspace?.publicRecordsCode),
+    [workspace?.publicRecordsCode]
   );
-  const isSchoolPublicRecordsLive = optedInPublicTeacherUids.length > 0;
-  const publicRecordsSlug = useMemo(
-    () => getPublicRecordsSlug(workspace),
+  const hiddenPublicTeacherUids = useMemo(
+    () => getHiddenPublicTeacherUids(workspace),
     [workspace]
   );
-  const publicRecordsUrl =
-    workspace?.id && typeof window !== "undefined"
-      ? `${window.location.origin}/records/${encodeURIComponent(
-          publicRecordsSlug || workspace.id
-        )}`
-      : "";
+  const isMyClassesHiddenFromPublic = Boolean(
+    currentTeacherUid && hiddenPublicTeacherUids.includes(currentTeacherUid)
+  );
+  const publicRecordsPageUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/records`
+      : "https://menifee-fit.crosstechnow.com/records";
 
-  // Automatically keep the anonymous public records board synced ONLY when at least one teacher opted in
+  // Automatically keep the school's anonymous records synced whenever public records are enabled
   useEffect(() => {
     if (
       !workspace?.id ||
+      !isSchoolPublicRecordsLive ||
+      !publicRecordsCode ||
       !activeYear?.id ||
       activeYear.archived ||
       workspaceLoading ||
@@ -420,21 +420,6 @@ export default function App() {
       activitiesLoadedYearId !== activeYear.id
     ) {
       return;
-    }
-
-    if (optedInPublicTeacherUids.length === 0) {
-      const privateKey = `${workspace.id}:PRIVATE`;
-      if (lastSyncedRecordsHashRef.current === privateKey) return;
-      const timer = setTimeout(() => {
-        deletePublicRecords(workspace.id, demoMode)
-          .then(() => {
-            lastSyncedRecordsHashRef.current = privateKey;
-          })
-          .catch((err) => {
-            console.warn("Could not unpublish public records:", err?.message || err);
-          });
-      }, 600);
-      return () => clearTimeout(timer);
     }
 
     const snapshot = computeAnonymousPublicRecords({
@@ -446,29 +431,30 @@ export default function App() {
     if (!snapshot) return;
 
     const hash = buildPublicRecordsHash(snapshot);
-    const cacheKey = `${workspace.id}:${hash}`;
+    const cacheKey = `${publicRecordsCode}:${hash}`;
     if (lastSyncedRecordsHashRef.current === cacheKey) return;
 
     const timer = setTimeout(() => {
-      syncPublicRecords(workspace.id, snapshot, demoMode)
+      syncPublicRecords(publicRecordsCode, snapshot, demoMode)
         .then(() => {
           lastSyncedRecordsHashRef.current = cacheKey;
         })
         .catch((err) => {
           console.warn("Could not auto-sync public records:", err?.message || err);
         });
-    }, 1200);
+    }, 1000);
 
     return () => clearTimeout(timer);
   }, [
     workspace,
+    isSchoolPublicRecordsLive,
+    publicRecordsCode,
     activeYear,
     students,
     activities,
     workspaceLoading,
     studentsLoadedYearId,
     activitiesLoadedYearId,
-    optedInPublicTeacherUids,
     demoMode,
   ]);
 
@@ -621,7 +607,9 @@ export default function App() {
     setSettingsNameDraft(workspace?.name || "");
     setSettingsSchoolDraft(workspace?.schoolName || "");
     setSettingsTeacherNameDraft(currentTeacherName || "");
-    setSettingsSlugDraft(getPublicRecordsSlug(workspace));
+    setSettingsRecordsCodeDraft(
+      normalizeRecordsAccessCode(workspace?.publicRecordsCode)
+    );
     setJoinCodeInput("");
     setSettingsStatus("");
     setSettingsOpen(true);
@@ -730,13 +718,9 @@ export default function App() {
     window.history.replaceState({}, "", url.toString());
   };
 
-  const openPublicRecordsPage = (key = "") => {
-    const cleanKey = String(key || "").trim();
-    const nextPath = cleanKey
-      ? `/records/${encodeURIComponent(cleanKey)}`
-      : "/records";
-    window.history.pushState({}, "", nextPath);
-    setPublicRecordsTarget({ schoolKey: cleanKey });
+  const openPublicRecordsPage = () => {
+    window.history.pushState({}, "", "/records");
+    setPublicRecordsTarget({ active: true });
   };
 
   const exitPublicRecordsPage = () => {
@@ -744,58 +728,77 @@ export default function App() {
     setPublicRecordsTarget(null);
   };
 
-  const handleToggleMyPublicRecords = async (shouldEnable) => {
-    if (!workspace?.id || !currentTeacherUid) return;
+  const handleToggleSchoolPublicRecords = async (shouldEnable) => {
+    if (!workspace?.id) return;
     setTogglingPublicRecords(true);
     setSettingsStatus("");
     try {
-      const slugToUse = getPublicRecordsSlug(workspace);
-      await toggleTeacherPublicRecords(
-        workspace.id,
-        currentTeacherUid,
-        shouldEnable,
-        workspace.publicRecordsSlug ? "" : slugToUse,
-        demoMode
-      );
+      if (shouldEnable) {
+        let codeToUse = normalizeRecordsAccessCode(workspace.publicRecordsCode);
+        if (!codeToUse || codeToUse.length < 4) {
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const candidate = generateRecordsAccessCode();
+            const taken = await isRecordsAccessCodeTaken(
+              candidate,
+              workspace.id,
+              demoMode
+            );
+            if (!taken) {
+              codeToUse = candidate;
+              break;
+            }
+          }
+          if (!codeToUse) codeToUse = generateRecordsAccessCode();
+        }
 
-      const nextUids = shouldEnable
-        ? Array.from(new Set([...optedInPublicTeacherUids, currentTeacherUid]))
-        : optedInPublicTeacherUids.filter((id) => id !== currentTeacherUid);
-
-      const nextWs = {
-        ...workspace,
-        publicRecordsTeacherUids: nextUids,
-        publicRecordsSlug: workspace.publicRecordsSlug || slugToUse,
-      };
-
-      if (nextUids.length === 0) {
-        await deletePublicRecords(workspace.id, demoMode);
-        lastSyncedRecordsHashRef.current = `${workspace.id}:PRIVATE`;
-        setSettingsStatus(
-          "Your records are now private (no teachers at this school are sharing publicly)."
+        await updateWorkspace(
+          workspace.id,
+          {
+            publicRecordsEnabled: true,
+            publicRecordsCode: codeToUse,
+          },
+          demoMode
         );
-      } else if (activeYear?.id) {
-        const snapshot = computeAnonymousPublicRecords({
-          workspace: nextWs,
-          activeYear,
-          students,
-          activities,
-        });
-        if (snapshot) {
-          await syncPublicRecords(workspace.id, snapshot, demoMode);
-          lastSyncedRecordsHashRef.current = `${workspace.id}:${buildPublicRecordsHash(
-            snapshot
-          )}`;
+        setSettingsRecordsCodeDraft(codeToUse);
+
+        const nextWs = {
+          ...workspace,
+          publicRecordsEnabled: true,
+          publicRecordsCode: codeToUse,
+        };
+        if (activeYear?.id) {
+          const snapshot = computeAnonymousPublicRecords({
+            workspace: nextWs,
+            activeYear,
+            students,
+            activities,
+          });
+          if (snapshot) {
+            await syncPublicRecords(codeToUse, snapshot, demoMode);
+            lastSyncedRecordsHashRef.current = `${codeToUse}:${buildPublicRecordsHash(
+              snapshot
+            )}`;
+          }
         }
         setSettingsStatus(
-          shouldEnable
-            ? "Your anonymous records are now LIVE on your school's unique student page!"
-            : "Your records have been removed from the school's public page."
+          `School Records Page is now LIVE! Students go to /records and enter Access Code: ${codeToUse}`
         );
+      } else {
+        const oldCode = normalizeRecordsAccessCode(workspace.publicRecordsCode);
+        await updateWorkspace(
+          workspace.id,
+          { publicRecordsEnabled: false },
+          demoMode
+        );
+        if (oldCode) {
+          await deletePublicRecordsByCode(oldCode, workspace.id, demoMode);
+        }
+        lastSyncedRecordsHashRef.current = "";
+        setSettingsStatus("School Records Page is now Private.");
       }
     } catch (err) {
       alert(
-        "Could not update public records setting: " +
+        "Could not update School Records setting: " +
           (err?.message || "Unknown error")
       );
     } finally {
@@ -803,63 +806,125 @@ export default function App() {
     }
   };
 
-  const handleSavePublicSlug = async (e) => {
+  const handleSaveRecordsAccessCode = async (e) => {
     e.preventDefault();
     if (!workspace?.id) return;
-    const cleanSlug = slugifySchoolName(settingsSlugDraft);
-    if (!cleanSlug || cleanSlug.length < 2) {
+    const cleanCode = normalizeRecordsAccessCode(settingsRecordsCodeDraft);
+    if (!cleanCode || cleanCode.length < 4) {
       setSettingsStatus(
-        "School page link must be at least 2 letters or numbers (e.g., mvms)."
+        "School Access Code must be at least 4 letters or numbers (e.g., MVMSPE)."
       );
       return;
     }
-    setSavingSlug(true);
+    const oldCode = normalizeRecordsAccessCode(workspace.publicRecordsCode);
+    if (cleanCode === oldCode) {
+      setSettingsStatus(`School Access Code is already ${cleanCode}.`);
+      return;
+    }
+
+    setSavingRecordsCode(true);
     setSettingsStatus("");
     try {
-      const taken = await isPublicRecordsSlugTaken(
-        cleanSlug,
+      const taken = await isRecordsAccessCodeTaken(
+        cleanCode,
         workspace.id,
         demoMode
       );
       if (taken) {
         setSettingsStatus(
-          `The link "/records/${cleanSlug}" is already used by another school. Try a different short name.`
+          `Access Code "${cleanCode}" is already used by another school. Please pick a different code.`
         );
         return;
       }
+
       await updateWorkspace(
         workspace.id,
-        { publicRecordsSlug: cleanSlug },
+        { publicRecordsCode: cleanCode },
         demoMode
       );
-      setSettingsSlugDraft(cleanSlug);
-      if (optedInPublicTeacherUids.length > 0 && activeYear?.id) {
+      setSettingsRecordsCodeDraft(cleanCode);
+
+      if (isSchoolPublicRecordsLive && activeYear?.id) {
+        const nextWs = {
+          ...workspace,
+          publicRecordsEnabled: true,
+          publicRecordsCode: cleanCode,
+        };
         const snapshot = computeAnonymousPublicRecords({
-          workspace: { ...workspace, publicRecordsSlug: cleanSlug },
+          workspace: nextWs,
           activeYear,
           students,
           activities,
         });
         if (snapshot) {
-          await syncPublicRecords(workspace.id, snapshot, demoMode);
-          lastSyncedRecordsHashRef.current = `${workspace.id}:${buildPublicRecordsHash(
+          await syncPublicRecords(cleanCode, snapshot, demoMode);
+          lastSyncedRecordsHashRef.current = `${cleanCode}:${buildPublicRecordsHash(
+            snapshot
+          )}`;
+        }
+        if (oldCode && oldCode !== cleanCode) {
+          await deletePublicRecordsByCode(oldCode, workspace.id, demoMode);
+        }
+      }
+      setSettingsStatus(`Updated School Access Code to: ${cleanCode}`);
+    } catch (err) {
+      setSettingsStatus(
+        err?.message || "Could not update School Access Code."
+      );
+    } finally {
+      setSavingRecordsCode(false);
+    }
+  };
+
+  const handleToggleMyClassesVisibility = async (shouldInclude) => {
+    if (!workspace?.id || !currentTeacherUid) return;
+    const shouldHide = !shouldInclude;
+    try {
+      await toggleTeacherHiddenFromPublicRecords(
+        workspace.id,
+        currentTeacherUid,
+        shouldHide,
+        demoMode
+      );
+      const nextHidden = shouldHide
+        ? Array.from(new Set([...hiddenPublicTeacherUids, currentTeacherUid]))
+        : hiddenPublicTeacherUids.filter((id) => id !== currentTeacherUid);
+
+      if (isSchoolPublicRecordsLive && publicRecordsCode && activeYear?.id) {
+        const snapshot = computeAnonymousPublicRecords({
+          workspace: {
+            ...workspace,
+            publicRecordsHiddenTeacherUids: nextHidden,
+          },
+          activeYear,
+          students,
+          activities,
+        });
+        if (snapshot) {
+          await syncPublicRecords(publicRecordsCode, snapshot, demoMode);
+          lastSyncedRecordsHashRef.current = `${publicRecordsCode}:${buildPublicRecordsHash(
             snapshot
           )}`;
         }
       }
-      setSettingsStatus(`Saved unique school page URL: /records/${cleanSlug}`);
+      setSettingsStatus(
+        shouldInclude
+          ? "Your classes are included on the school's public records page."
+          : "Your classes are now hidden from the school's public records page."
+      );
     } catch (err) {
-      setSettingsStatus(err?.message || "Could not update school page URL.");
-    } finally {
-      setSavingSlug(false);
+      alert(
+        "Could not update teacher visibility: " +
+          (err?.message || "Unknown error")
+      );
     }
   };
 
   const handleManualSyncPublicRecords = async () => {
     if (!workspace?.id || !activeYear?.id) return;
-    if (optedInPublicTeacherUids.length === 0) {
+    if (!isSchoolPublicRecordsLive || !publicRecordsCode) {
       setSettingsStatus(
-        "Turn on 'Make My Records Public' first so your school's page goes live."
+        "Turn on 'Enable School Records Page' first so students can access your school's records."
       );
       return;
     }
@@ -872,11 +937,15 @@ export default function App() {
         students,
         activities,
       });
-      await syncPublicRecords(workspace.id, snapshot, demoMode);
-      lastSyncedRecordsHashRef.current = `${workspace.id}:${buildPublicRecordsHash(
-        snapshot
-      )}`;
-      setSettingsStatus("Public anonymous student records refreshed!");
+      if (snapshot) {
+        await syncPublicRecords(publicRecordsCode, snapshot, demoMode);
+        lastSyncedRecordsHashRef.current = `${publicRecordsCode}:${buildPublicRecordsHash(
+          snapshot
+        )}`;
+      }
+      setSettingsStatus(
+        `Public anonymous records refreshed for code ${publicRecordsCode}!`
+      );
     } catch (err) {
       setSettingsStatus(
         err?.message || "Could not refresh public records right now."
@@ -902,11 +971,10 @@ export default function App() {
     }
   };
 
-  // Public Student Records Page (no sign-in required; zero student names)
+  // Public Student Records Page (requires School Access Code; zero student names)
   if (publicRecordsTarget) {
     return (
       <PublicRecordsPage
-        initialSchoolKey={publicRecordsTarget.schoolKey}
         isSignedIn={Boolean(user || demoMode)}
         onExitPublic={exitPublicRecordsPage}
         demoMode={demoMode || !isFirebaseConfigured}
@@ -1183,11 +1251,11 @@ export default function App() {
             <div className="pt-3 border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => openPublicRecordsPage("")}
+                onClick={openPublicRecordsPage}
                 className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 font-bold text-xs transition flex items-center justify-center gap-2"
               >
                 <span>🏆</span>
-                <span>View School PE Records (Students — No Sign-In)</span>
+                <span>Student PE Records (Enter School Access Code)</span>
               </button>
             </div>
           </div>
@@ -1687,13 +1755,12 @@ export default function App() {
             selectedPeriod={selectedPeriod}
             onSelectPeriod={setSelectedPeriod}
             currentTeacherUid={currentTeacherUid}
-            isMyRecordsPublic={isMyRecordsPublic}
             isSchoolPublicRecordsLive={isSchoolPublicRecordsLive}
-            optedInPublicCount={optedInPublicTeacherUids.length}
-            publicRecordsUrl={publicRecordsUrl}
+            publicRecordsCode={publicRecordsCode}
+            publicRecordsPageUrl={publicRecordsPageUrl}
             togglingPublicRecords={togglingPublicRecords}
-            onToggleMyPublicRecords={handleToggleMyPublicRecords}
-            onOpenPublicRecords={() => openPublicRecordsPage(publicRecordsSlug)}
+            onToggleSchoolPublicRecords={handleToggleSchoolPublicRecords}
+            onOpenPublicRecords={openPublicRecordsPage}
             demoMode={demoMode}
           />
         )}
@@ -1856,7 +1923,7 @@ export default function App() {
               </button>
             </form>
 
-            {/* Public Student Records Toggle & Unique School URL */}
+            {/* Public Student Records Toggle & School Access Code */}
             {workspace?.id && (
               <div className="border-t border-slate-200 pt-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1870,93 +1937,116 @@ export default function App() {
                         : "bg-slate-200 text-slate-600"
                     }`}
                   >
-                    {isSchoolPublicRecordsLive
-                      ? `Live (${optedInPublicTeacherUids.length} ${
-                          optedInPublicTeacherUids.length === 1
-                            ? "teacher"
-                            : "teachers"
-                        })`
-                      : "Private"}
+                    {isSchoolPublicRecordsLive ? "Live" : "Private"}
                   </span>
                 </div>
 
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Turn this on to make <strong>your</strong> anonymous class, period, gender, and school records visible on your school&apos;s unique student page (zero student names are ever shown).
+                  Allow students at your school to view anonymous records (overall school, teacher, period, and gender—no student names) by entering your school&apos;s Student Access Code at{" "}
+                  <span className="font-mono">/records</span>.
                 </p>
 
                 <button
                   type="button"
                   disabled={togglingPublicRecords}
-                  onClick={() => handleToggleMyPublicRecords(!isMyRecordsPublic)}
+                  onClick={() =>
+                    handleToggleSchoolPublicRecords(!isSchoolPublicRecordsLive)
+                  }
                   className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition disabled:opacity-50 ${
-                    isMyRecordsPublic
+                    isSchoolPublicRecordsLive
                       ? "bg-emerald-700 hover:bg-emerald-800 text-white"
                       : "bg-slate-900 hover:bg-slate-800 text-white"
                   }`}
                 >
                   {togglingPublicRecords
                     ? "Updating..."
-                    : isMyRecordsPublic
-                    ? "✓ My Records Are Public (Click to Make Private)"
-                    : "Make My Records Public for Students"}
+                    : isSchoolPublicRecordsLive
+                    ? "✓ School Records Are Public (Click to Make Private)"
+                    : "Enable School Records Page for Students"}
                 </button>
-
-                <form onSubmit={handleSavePublicSlug} className="space-y-1.5">
-                  <label className="block text-[11px] font-semibold text-slate-700">
-                    Unique School Page Link
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex items-center flex-1 border border-slate-300 rounded-lg bg-slate-50 overflow-hidden">
-                      <span className="px-2 py-1.5 text-[11px] font-mono text-slate-500 border-r border-slate-200 shrink-0">
-                        /records/
-                      </span>
-                      <input
-                        type="text"
-                        value={settingsSlugDraft}
-                        onChange={(e) => setSettingsSlugDraft(e.target.value)}
-                        placeholder="e.g., mvms"
-                        className="flex-1 min-w-0 bg-white px-2 py-1.5 text-xs font-mono text-slate-900 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={savingSlug}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-50 shrink-0"
-                    >
-                      {savingSlug ? "Saving..." : "Save"}
-                    </button>
-                  </div>
-                </form>
 
                 {isSchoolPublicRecordsLive && (
                   <>
-                    <div className="flex items-center gap-2 bg-slate-100 rounded-xl px-3 py-2">
-                      <span className="font-mono text-[11px] text-slate-700 truncate flex-1">
-                        {publicRecordsUrl}
-                      </span>
+                    <form
+                      onSubmit={handleSaveRecordsAccessCode}
+                      className="space-y-1.5"
+                    >
+                      <label className="block text-[11px] font-semibold text-slate-700">
+                        Student School Access Code (4–20 letters/numbers)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={settingsRecordsCodeDraft}
+                          onChange={(e) =>
+                            setSettingsRecordsCodeDraft(
+                              e.target.value.toUpperCase()
+                            )
+                          }
+                          placeholder="e.g., MVMSPE"
+                          className="flex-1 min-w-0 border border-slate-300 rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono font-bold uppercase tracking-wider text-slate-900"
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingRecordsCode}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-50 shrink-0"
+                        >
+                          {savingRecordsCode ? "Saving..." : "Save Code"}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="text-[11px] text-amber-950">
+                        <div>
+                          URL: <span className="font-mono font-bold">/records</span>
+                        </div>
+                        <div>
+                          Code:{" "}
+                          <span className="font-mono font-extrabold text-sm tracking-wider">
+                            {publicRecordsCode}
+                          </span>
+                        </div>
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard.writeText(publicRecordsUrl);
+                          const text = `View ${
+                            workspace.name || "our school"
+                          }'s PE Records at ${publicRecordsPageUrl} using School Access Code: ${publicRecordsCode}`;
+                          navigator.clipboard.writeText(text);
                           setSettingsStatus(
-                            "Copied unique school student records link!"
+                            "Copied student records link & School Access Code!"
                           );
                         }}
-                        className="text-xs text-sky-700 font-bold hover:underline shrink-0"
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-bold hover:bg-amber-100 shrink-0"
                       >
-                        Copy Link
+                        Copy Code &amp; Link
                       </button>
                     </div>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={!isMyClassesHiddenFromPublic}
+                        onChange={(e) =>
+                          handleToggleMyClassesVisibility(e.target.checked)
+                        }
+                        className="rounded border-slate-300"
+                      />
+                      <span>Include my classes on the school records page</span>
+                    </label>
+
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           setSettingsOpen(false);
-                          openPublicRecordsPage(publicRecordsSlug);
+                          openPublicRecordsPage();
                         }}
                         className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
                       >
-                        Open School Records Page
+                        Open Student Records Page
                       </button>
                       <button
                         type="button"

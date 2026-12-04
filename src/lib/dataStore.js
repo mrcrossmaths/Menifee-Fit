@@ -29,7 +29,7 @@ import {
 
 import {
   computeAnonymousPublicRecords,
-  slugifySchoolName,
+  normalizeRecordsAccessCode,
 } from "./recordsUtils";
 
 const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v3";
@@ -395,8 +395,9 @@ function createInitialDemoState() {
         },
         pendingTeacherEmails: [],
         joinCode: "DEMO26",
-        publicRecordsSlug: "menifee-valley-middle",
-        publicRecordsTeacherUids: ["demo-admin"],
+        publicRecordsEnabled: true,
+        publicRecordsCode: "MVMSPE",
+        publicRecordsHiddenTeacherUids: [],
         themeColor: "#0f4c81",
         logoDataUrl: "",
         exercises: DEFAULT_EXERCISES,
@@ -413,8 +414,9 @@ function createInitialDemoState() {
         teacherNames: { "demo-teacher-2": "Coach Martinez" },
         pendingTeacherEmails: [],
         joinCode: "BELL26",
-        publicRecordsSlug: "bell-mountain-middle",
-        publicRecordsTeacherUids: [],
+        publicRecordsEnabled: false,
+        publicRecordsCode: "BELLPE",
+        publicRecordsHiddenTeacherUids: [],
         themeColor: "#065f46",
         logoDataUrl: "",
         exercises: DEFAULT_EXERCISES,
@@ -1980,86 +1982,77 @@ export async function fetchAllYearsActivities(
   return results;
 }
 
-// ---------- Public Anonymous Records Board ----------
+// ---------- Public Anonymous Records Board (Access-Code Gated) ----------
 
-export async function toggleTeacherPublicRecords(
-  workspaceId,
-  teacherUid,
-  shouldEnable,
-  fallbackSlug = "",
-  demoMode = false
-) {
-  if (!workspaceId || !teacherUid) return;
-  const cleanSlug = slugifySchoolName(fallbackSlug);
-
-  if (demoMode) {
-    const state = readDemoState();
-    state.workspaces = (state.workspaces || []).map((w) => {
-      if (w.id !== workspaceId) return w;
-      const cur = Array.isArray(w.publicRecordsTeacherUids)
-        ? w.publicRecordsTeacherUids
-        : [];
-      const nextUids = shouldEnable
-        ? Array.from(new Set([...cur, teacherUid]))
-        : cur.filter((id) => id !== teacherUid);
-      return {
-        ...w,
-        publicRecordsTeacherUids: nextUids,
-        ...(cleanSlug && !w.publicRecordsSlug
-          ? { publicRecordsSlug: cleanSlug }
-          : {}),
-      };
-    });
-    writeDemoState(state);
-    return;
-  }
-
-  const patch = {
-    publicRecordsTeacherUids: shouldEnable
-      ? arrayUnion(teacherUid)
-      : arrayRemove(teacherUid),
-  };
-  if (cleanSlug) {
-    patch.publicRecordsSlug = cleanSlug;
-  }
-  await updateDoc(doc(db, "workspaces", workspaceId), patch);
-}
-
-export async function isPublicRecordsSlugTaken(
-  rawSlug,
+export async function isRecordsAccessCodeTaken(
+  rawCode,
   excludeWorkspaceId = "",
   demoMode = false
 ) {
-  const cleanSlug = slugifySchoolName(rawSlug);
-  if (!cleanSlug) return false;
+  const cleanCode = normalizeRecordsAccessCode(rawCode);
+  if (!cleanCode) return false;
 
   if (demoMode) {
     const state = readDemoState();
     return (state.workspaces || []).some(
       (w) =>
         w.id !== excludeWorkspaceId &&
-        slugifySchoolName(w.publicRecordsSlug || w.name) === cleanSlug
+        normalizeRecordsAccessCode(w.publicRecordsCode) === cleanCode
     );
   }
 
-  const snap = await getDocs(
-    query(collection(db, "publicRecords"), where("slug", "==", cleanSlug))
-  );
-  return snap.docs.some((d) => d.id !== excludeWorkspaceId);
+  const snap = await getDoc(doc(db, "publicRecords", cleanCode));
+  if (!snap.exists()) return false;
+  return snap.data()?.workspaceId !== excludeWorkspaceId;
+}
+
+export async function toggleTeacherHiddenFromPublicRecords(
+  workspaceId,
+  teacherUid,
+  shouldHide,
+  demoMode = false
+) {
+  if (!workspaceId || !teacherUid) return;
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      if (w.id !== workspaceId) return w;
+      const cur = Array.isArray(w.publicRecordsHiddenTeacherUids)
+        ? w.publicRecordsHiddenTeacherUids
+        : [];
+      return {
+        ...w,
+        publicRecordsHiddenTeacherUids: shouldHide
+          ? Array.from(new Set([...cur, teacherUid]))
+          : cur.filter((id) => id !== teacherUid),
+      };
+    });
+    writeDemoState(state);
+    return;
+  }
+
+  await updateDoc(doc(db, "workspaces", workspaceId), {
+    publicRecordsHiddenTeacherUids: shouldHide
+      ? arrayUnion(teacherUid)
+      : arrayRemove(teacherUid),
+  });
 }
 
 export async function syncPublicRecords(
-  workspaceId,
+  accessCode,
   snapshot,
   demoMode = false
 ) {
-  if (!workspaceId || !snapshot) return;
+  const cleanCode = normalizeRecordsAccessCode(accessCode);
+  if (!cleanCode || !snapshot) return;
+
   if (demoMode) {
     const state = readDemoState();
-    state.publicRecordsByWorkspace = {
-      ...state.publicRecordsByWorkspace,
-      [workspaceId]: {
+    state.publicRecordsByCode = {
+      ...state.publicRecordsByCode,
+      [cleanCode]: {
         ...snapshot,
+        accessCode: cleanCode,
         updatedAt: Date.now(),
       },
     };
@@ -2067,104 +2060,73 @@ export async function syncPublicRecords(
     return;
   }
 
-  await setDoc(doc(db, "publicRecords", workspaceId), {
+  await setDoc(doc(db, "publicRecords", cleanCode), {
     ...snapshot,
+    accessCode: cleanCode,
     updatedAt: serverTimestamp(),
   });
 }
 
-export async function deletePublicRecords(workspaceId, demoMode = false) {
-  if (!workspaceId) return;
+export async function deletePublicRecordsByCode(
+  accessCode,
+  workspaceId = "",
+  demoMode = false
+) {
+  const cleanCode = normalizeRecordsAccessCode(accessCode);
+  if (!cleanCode) return;
+
   if (demoMode) {
     const state = readDemoState();
-    if (state.publicRecordsByWorkspace?.[workspaceId]) {
-      const next = { ...state.publicRecordsByWorkspace };
-      delete next[workspaceId];
-      state.publicRecordsByWorkspace = next;
+    if (state.publicRecordsByCode?.[cleanCode]) {
+      const next = { ...state.publicRecordsByCode };
+      delete next[cleanCode];
+      state.publicRecordsByCode = next;
       writeDemoState(state);
     }
     return;
   }
-  await deleteDoc(doc(db, "publicRecords", workspaceId));
+
+  const ref = doc(db, "publicRecords", cleanCode);
+  const existing = await getDoc(ref);
+  if (!existing.exists()) return;
+  if (workspaceId && existing.data()?.workspaceId !== workspaceId) return;
+  await deleteDoc(ref);
 }
 
-export async function fetchAllPublicRecords(demoMode = false) {
-  if (demoMode) {
-    const state = readDemoState();
-    const list = (state.workspaces || [])
-      .map((ws) => {
-        const optedIn = Array.isArray(ws.publicRecordsTeacherUids)
-          ? ws.publicRecordsTeacherUids
-          : [];
-        if (optedIn.length === 0) return null;
-        const stored = state.publicRecordsByWorkspace?.[ws.id];
-        if (stored) return stored;
-        const years = state.schoolYearsByWorkspace?.[ws.id] || [];
-        const activeYear = years.find((y) => !y.archived) || years[0] || null;
-        const students = activeYear
-          ? state.studentsByYear?.[activeYear.id] || []
-          : [];
-        const activities = activeYear
-          ? state.activitiesByYear?.[activeYear.id] || []
-          : [];
-        const computed = computeAnonymousPublicRecords({
-          workspace: ws,
-          activeYear,
-          students,
-          activities,
-        });
-        return computed ? { ...computed, updatedAt: Date.now() } : null;
-      })
-      .filter(Boolean);
-    list.sort((a, b) =>
-      String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
-    );
-    return list;
-  }
-
-  const snap = await getDocs(collection(db, "publicRecords"));
-  const list = (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }));
-  list.sort((a, b) =>
-    String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
-  );
-  return list;
-}
-
-export async function fetchPublicRecordBySlugOrId(
-  slugOrId,
+export async function fetchPublicRecordByAccessCode(
+  rawCode,
   demoMode = false
 ) {
-  const raw = String(slugOrId || "").trim();
-  if (!raw) return null;
-  const cleanSlug = slugifySchoolName(raw);
+  const cleanCode = normalizeRecordsAccessCode(rawCode);
+  if (!cleanCode) return null;
 
   if (demoMode) {
-    const all = await fetchAllPublicRecords(true);
-    return (
-      all.find(
-        (r) =>
-          r.workspaceId === raw ||
-          (cleanSlug && slugifySchoolName(r.slug || r.schoolName) === cleanSlug)
-      ) || null
+    const state = readDemoState();
+    const stored = state.publicRecordsByCode?.[cleanCode];
+    if (stored) return stored;
+
+    const ws = (state.workspaces || []).find(
+      (w) =>
+        w.publicRecordsEnabled &&
+        normalizeRecordsAccessCode(w.publicRecordsCode) === cleanCode
     );
+    if (!ws) return null;
+    const years = state.schoolYearsByWorkspace?.[ws.id] || [];
+    const activeYear = years.find((y) => !y.archived) || years[0] || null;
+    const students = activeYear ? state.studentsByYear?.[activeYear.id] || [] : [];
+    const activities = activeYear
+      ? state.activitiesByYear?.[activeYear.id] || []
+      : [];
+    const computed = computeAnonymousPublicRecords({
+      workspace: ws,
+      activeYear,
+      students,
+      activities,
+    });
+    return computed ? { ...computed, updatedAt: Date.now() } : null;
   }
 
-  // 1. Direct lookup by workspaceId
-  const byId = await getDoc(doc(db, "publicRecords", raw));
-  if (byId.exists()) {
-    return { id: byId.id, ...byId.data() };
-  }
-
-  // 2. Lookup by unique school slug (e.g., /records/menifee-valley-middle)
-  if (cleanSlug) {
-    const bySlug = await getDocs(
-      query(collection(db, "publicRecords"), where("slug", "==", cleanSlug))
-    );
-    if (!bySlug.empty) {
-      const d = bySlug.docs[0];
-      return { id: d.id, ...d.data() };
-    }
-  }
-
-  return null;
+  const snap = await getDoc(doc(db, "publicRecords", cleanCode));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() };
 }

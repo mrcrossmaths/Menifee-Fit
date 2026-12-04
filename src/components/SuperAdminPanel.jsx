@@ -17,8 +17,8 @@ import {
 import { isSuperAdminEmail } from "../lib/defaults";
 import { sendTeacherInviteEmail } from "../lib/inviteEmail";
 import {
-  getOptedInPublicTeacherUids,
-  getPublicRecordsSlug,
+  isSchoolPublicRecordsEnabled,
+  normalizeRecordsAccessCode,
 } from "../lib/recordsUtils";
 
 function formatTimestamp(ts) {
@@ -749,9 +749,11 @@ export default function SuperAdminPanel({
 
                   <div className="flex flex-wrap items-center gap-2">
                     {(() => {
-                      const optedIn = getOptedInPublicTeacherUids(ws);
-                      const slug = getPublicRecordsSlug(ws);
-                      if (optedIn.length === 0) {
+                      const isLive = isSchoolPublicRecordsEnabled(ws);
+                      const code = normalizeRecordsAccessCode(
+                        ws.publicRecordsCode
+                      );
+                      if (!isLive || !code) {
                         return (
                           <span className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
                             Records: Private
@@ -760,28 +762,21 @@ export default function SuperAdminPanel({
                       }
                       return (
                         <>
-                          <a
-                            href={`/records/${encodeURIComponent(slug)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
-                          >
-                            🏆 Public Records ({optedIn.length})
-                          </a>
+                          <span className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-xs font-mono font-bold">
+                            🏆 Code: {code}
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
-                              const url = `${window.location.origin}/records/${encodeURIComponent(
-                                slug
-                              )}`;
-                              navigator.clipboard.writeText(url);
+                              const text = `View ${ws.name}'s PE Records at ${window.location.origin}/records using School Access Code: ${code}`;
+                              navigator.clipboard.writeText(text);
                               setStatusMsg(
-                                `Copied unique public records link for "${ws.name}": ${url}`
+                                `Copied student records code & link for "${ws.name}" (${code}).`
                               );
                             }}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
                           >
-                            Copy Link
+                            Copy Code
                           </button>
                         </>
                       );
