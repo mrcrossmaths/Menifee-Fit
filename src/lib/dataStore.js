@@ -3,8 +3,10 @@ import {
   doc,
   addDoc,
   setDoc,
+  getDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   getDocs,
   onSnapshot,
   query,
@@ -12,6 +14,7 @@ import {
   orderBy,
   writeBatch,
   arrayUnion,
+  arrayRemove,
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
@@ -21,9 +24,10 @@ import {
   generateId,
   generateJoinCode,
   getSuggestedSchoolYearLabel,
+  isSuperAdminEmail,
 } from "./defaults";
 
-const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v1";
+const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v2";
 const demoListeners = new Set();
 
 function notifyDemoListeners() {
@@ -37,11 +41,22 @@ function notifyDemoListeners() {
 }
 
 function createInitialDemoState() {
-  const yearId = generateId("yr");
+  const ws1Id = "demo-ws-1";
+  const ws2Id = "demo-ws-2";
+  const year1Id = generateId("yr");
+  const year2Id = generateId("yr");
   const yearLabel = getSuggestedSchoolYearLabel();
-  const sampleStudents = [
+
+  const stu1 = generateId("stu");
+  const stu2 = generateId("stu");
+  const stu3 = generateId("stu");
+  const stu4 = generateId("stu");
+  const stu5 = generateId("stu");
+  const stu6 = generateId("stu");
+
+  const sampleStudentsWs1 = [
     {
-      id: generateId("stu"),
+      id: stu1,
       period: 1,
       firstName: "Maya",
       lastName: "Lin",
@@ -53,7 +68,7 @@ function createInitialDemoState() {
       createdAt: Date.now(),
     },
     {
-      id: generateId("stu"),
+      id: stu2,
       period: 1,
       firstName: "Liam",
       lastName: "Vance",
@@ -65,7 +80,7 @@ function createInitialDemoState() {
       createdAt: Date.now(),
     },
     {
-      id: generateId("stu"),
+      id: stu3,
       period: 1,
       firstName: "Sofia",
       lastName: "Ramirez",
@@ -77,7 +92,7 @@ function createInitialDemoState() {
       createdAt: Date.now(),
     },
     {
-      id: generateId("stu"),
+      id: stu4,
       period: 1,
       firstName: "Noah",
       lastName: "Patel",
@@ -89,7 +104,7 @@ function createInitialDemoState() {
       createdAt: Date.now(),
     },
     {
-      id: generateId("stu"),
+      id: stu5,
       period: 2,
       firstName: "Ava",
       lastName: "Brooks",
@@ -101,7 +116,7 @@ function createInitialDemoState() {
       createdAt: Date.now(),
     },
     {
-      id: generateId("stu"),
+      id: stu6,
       period: 2,
       firstName: "Ethan",
       lastName: "Morales",
@@ -114,34 +129,289 @@ function createInitialDemoState() {
     },
   ];
 
-  return {
-    workspace: {
-      id: "demo-workspace",
-      name: "Menifee PE Demo",
-      schoolName: "Menifee Union School District",
-      ownerUid: "demo-teacher",
-      teacherUids: ["demo-teacher"],
-      teacherEmails: { "demo-teacher": "demo@menifeeusd.org" },
-      joinCode: "DEMO26",
-      themeColor: "#0f4c81",
-      exercises: DEFAULT_EXERCISES,
-      createdAt: Date.now(),
+  const sampleActivitiesWs1 = [
+    {
+      id: generateId("act"),
+      title: "Fall Curl-Ups — Period 1",
+      date: "2026-09-18",
+      period: 1,
+      exerciseId: "curlups",
+      exerciseName: "Curl-Ups",
+      unit: "reps",
+      activityType: "count",
+      selectionMode: "all",
+      selectedGroups: [],
+      studentIds: [stu1, stu2, stu3, stu4],
+      status: "completed",
+      results: {
+        [stu1]: {
+          studentDocId: stu1,
+          studentId: "104821",
+          firstName: "Maya",
+          lastName: "Lin",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group A",
+          count: 34,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu2]: {
+          studentDocId: stu2,
+          studentId: "104822",
+          firstName: "Liam",
+          lastName: "Vance",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group A",
+          count: 42,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu3]: {
+          studentDocId: stu3,
+          studentId: "104823",
+          firstName: "Sofia",
+          lastName: "Ramirez",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group B",
+          count: 29,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu4]: {
+          studentDocId: stu4,
+          studentId: "104824",
+          firstName: "Noah",
+          lastName: "Patel",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group B",
+          count: 38,
+          timeMs: null,
+          status: "recorded",
+        },
+      },
+      createdAt: Date.now() - 86400000 * 30,
+      updatedAt: Date.now() - 86400000 * 30,
     },
-    schoolYears: [
+    {
+      id: generateId("act"),
+      title: "Winter Curl-Ups — Period 1",
+      date: "2026-11-15",
+      period: 1,
+      exerciseId: "curlups",
+      exerciseName: "Curl-Ups",
+      unit: "reps",
+      activityType: "count",
+      selectionMode: "all",
+      selectedGroups: [],
+      studentIds: [stu1, stu2, stu3, stu4],
+      status: "completed",
+      results: {
+        [stu1]: {
+          studentDocId: stu1,
+          studentId: "104821",
+          firstName: "Maya",
+          lastName: "Lin",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group A",
+          count: 45,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu2]: {
+          studentDocId: stu2,
+          studentId: "104822",
+          firstName: "Liam",
+          lastName: "Vance",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group A",
+          count: 51,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu3]: {
+          studentDocId: stu3,
+          studentId: "104823",
+          firstName: "Sofia",
+          lastName: "Ramirez",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group B",
+          count: 36,
+          timeMs: null,
+          status: "recorded",
+        },
+        [stu4]: {
+          studentDocId: stu4,
+          studentId: "104824",
+          firstName: "Noah",
+          lastName: "Patel",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group B",
+          count: 44,
+          timeMs: null,
+          status: "recorded",
+        },
+      },
+      createdAt: Date.now() - 86400000 * 10,
+      updatedAt: Date.now() - 86400000 * 10,
+    },
+    {
+      id: generateId("act"),
+      title: "Fall Mile Run — Period 1",
+      date: "2026-10-04",
+      period: 1,
+      exerciseId: "mile",
+      exerciseName: "Mile Run",
+      unit: "time",
+      activityType: "time",
+      selectionMode: "all",
+      selectedGroups: [],
+      studentIds: [stu1, stu2, stu3, stu4],
+      status: "completed",
+      results: {
+        [stu1]: {
+          studentDocId: stu1,
+          studentId: "104821",
+          firstName: "Maya",
+          lastName: "Lin",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group A",
+          count: null,
+          timeMs: 472400,
+          status: "recorded",
+        },
+        [stu2]: {
+          studentDocId: stu2,
+          studentId: "104822",
+          firstName: "Liam",
+          lastName: "Vance",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group A",
+          count: null,
+          timeMs: 438200,
+          status: "recorded",
+        },
+        [stu3]: {
+          studentDocId: stu3,
+          studentId: "104823",
+          firstName: "Sofia",
+          lastName: "Ramirez",
+          gender: "Female",
+          gradeLevel: "7",
+          group: "Group B",
+          count: null,
+          timeMs: 515800,
+          status: "recorded",
+        },
+        [stu4]: {
+          studentDocId: stu4,
+          studentId: "104824",
+          firstName: "Noah",
+          lastName: "Patel",
+          gender: "Male",
+          gradeLevel: "7",
+          group: "Group B",
+          count: null,
+          timeMs: 461000,
+          status: "recorded",
+        },
+      },
+      createdAt: Date.now() - 86400000 * 20,
+      updatedAt: Date.now() - 86400000 * 20,
+    },
+  ];
+
+  return {
+    users: [
       {
-        id: yearId,
-        label: yearLabel,
-        name: `${yearLabel} PE Classes`,
-        archived: false,
-        periods: createDefaultPeriods(),
-        createdAt: Date.now(),
+        uid: "demo-admin",
+        email: "ddprophoto@gmail.com",
+        displayName: "Super Admin (Demo)",
+        disabled: false,
+        lastLoginAt: Date.now(),
+      },
+      {
+        uid: "demo-teacher-2",
+        email: "coach.martinez@menifeeusd.org",
+        displayName: "Coach Martinez",
+        disabled: false,
+        lastLoginAt: Date.now() - 3600000,
       },
     ],
+    workspaces: [
+      {
+        id: ws1Id,
+        name: "Menifee Valley PE — Coach Cross",
+        schoolName: "Menifee Valley Middle School",
+        ownerUid: "demo-admin",
+        teacherUids: ["demo-admin"],
+        suspendedUids: [],
+        teacherEmails: { "demo-admin": "ddprophoto@gmail.com" },
+        pendingTeacherEmails: [],
+        joinCode: "DEMO26",
+        themeColor: "#0f4c81",
+        logoDataUrl: "",
+        exercises: DEFAULT_EXERCISES,
+        createdAt: Date.now(),
+      },
+      {
+        id: ws2Id,
+        name: "Bell Mountain PE — Coach Martinez",
+        schoolName: "Bell Mountain Middle School",
+        ownerUid: "demo-teacher-2",
+        teacherUids: ["demo-teacher-2"],
+        suspendedUids: [],
+        teacherEmails: { "demo-teacher-2": "coach.martinez@menifeeusd.org" },
+        pendingTeacherEmails: [],
+        joinCode: "BELL26",
+        themeColor: "#065f46",
+        logoDataUrl: "",
+        exercises: DEFAULT_EXERCISES,
+        createdAt: Date.now() - 86400000,
+      },
+    ],
+    schoolYearsByWorkspace: {
+      [ws1Id]: [
+        {
+          id: year1Id,
+          label: yearLabel,
+          name: `${yearLabel} PE Classes`,
+          archived: false,
+          periods: createDefaultPeriods(),
+          createdAt: Date.now(),
+        },
+      ],
+      [ws2Id]: [
+        {
+          id: year2Id,
+          label: yearLabel,
+          name: `${yearLabel} PE Classes`,
+          archived: false,
+          periods: createDefaultPeriods(),
+          createdAt: Date.now(),
+        },
+      ],
+    },
     studentsByYear: {
-      [yearId]: sampleStudents,
+      [year1Id]: sampleStudentsWs1,
+      [year2Id]: [],
     },
     activitiesByYear: {
-      [yearId]: [],
+      [year1Id]: sampleActivitiesWs1,
+      [year2Id]: [],
+    },
+    reportBatchesByWorkspace: {
+      [ws1Id]: [],
+      [ws2Id]: [],
     },
   };
 }
@@ -151,7 +421,7 @@ export function readDemoState() {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.workspace && Array.isArray(parsed.schoolYears)) {
+      if (parsed && Array.isArray(parsed.workspaces)) {
         return parsed;
       }
     }
@@ -178,20 +448,58 @@ export function resetDemoState() {
   return fresh;
 }
 
+// ---------- User Directory ----------
+
+export async function upsertUserRecord(user, demoMode = false) {
+  if (!user || demoMode) return { disabled: false };
+  const userRef = doc(db, "users", user.uid);
+  const existing = await getDoc(userRef);
+  const existingData = existing.exists() ? existing.data() || {} : {};
+  const cleanEmail = String(user.email || "").trim().toLowerCase();
+
+  await setDoc(
+    userRef,
+    {
+      uid: user.uid,
+      email: cleanEmail,
+      displayName: user.displayName || existingData.displayName || "",
+      disabled: Boolean(existingData.disabled),
+      isSuperAdmin: isSuperAdminEmail(cleanEmail),
+      lastLoginAt: serverTimestamp(),
+      ...(existing.exists() ? {} : { createdAt: serverTimestamp() }),
+    },
+    { merge: true }
+  );
+
+  return { disabled: Boolean(existingData.disabled) && !isSuperAdminEmail(cleanEmail) };
+}
+
 // ---------- Workspace Operations ----------
 
 export async function ensureTeacherWorkspace(user, demoMode = false) {
   if (demoMode) {
-    return readDemoState().workspace;
+    return readDemoState().workspaces[0];
   }
-  const q = query(
-    collection(db, "workspaces"),
-    where("teacherUids", "array-contains", user.uid)
+
+  const cleanEmail = String(user.email || "").trim().toLowerCase();
+
+  // 1. Check if user is already a member of a workspace
+  const memberSnap = await getDocs(
+    query(
+      collection(db, "workspaces"),
+      where("teacherUids", "array-contains", user.uid)
+    )
   );
-  const snap = await getDocs(q);
-  if (!snap.empty) {
-    const d = snap.docs[0];
+  if (!memberSnap.empty) {
+    const d = memberSnap.docs[0];
     const data = d.data() || {};
+    const suspended = Array.isArray(data.suspendedUids) ? data.suspendedUids : [];
+    if (suspended.includes(user.uid) && !isSuperAdminEmail(cleanEmail)) {
+      throw new Error(
+        "Your access to this PE workspace has been suspended by the administrator."
+      );
+    }
+
     const updates = {};
     if (!Array.isArray(data.exercises) || data.exercises.length === 0) {
       updates.exercises = DEFAULT_EXERCISES;
@@ -199,8 +507,8 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     if (!data.joinCode) {
       updates.joinCode = generateJoinCode();
     }
-    if (user.email && data?.teacherEmails?.[user.uid] !== user.email) {
-      updates[`teacherEmails.${user.uid}`] = user.email;
+    if (cleanEmail && data?.teacherEmails?.[user.uid] !== cleanEmail) {
+      updates[`teacherEmails.${user.uid}`] = cleanEmail;
     }
     if (Object.keys(updates).length > 0) {
       await updateDoc(doc(db, "workspaces", d.id), updates);
@@ -208,22 +516,49 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     return { id: d.id, ...data, ...updates };
   }
 
-  // Create default workspace + first school year automatically
-  const displayName = user.displayName || user.email?.split("@")[0] || "PE Teacher";
+  // 2. Check if Super Admin pre-assigned this teacher's email to a workspace
+  if (cleanEmail) {
+    const pendingSnap = await getDocs(
+      query(
+        collection(db, "workspaces"),
+        where("pendingTeacherEmails", "array-contains", cleanEmail)
+      )
+    );
+    if (!pendingSnap.empty) {
+      const d = pendingSnap.docs[0];
+      const data = d.data() || {};
+      await updateDoc(doc(db, "workspaces", d.id), {
+        teacherUids: arrayUnion(user.uid),
+        pendingTeacherEmails: arrayRemove(cleanEmail),
+        [`teacherEmails.${user.uid}`]: cleanEmail,
+      });
+      return {
+        id: d.id,
+        ...data,
+        teacherUids: Array.from(new Set([...(data.teacherUids || []), user.uid])),
+        teacherEmails: { ...data.teacherEmails, [user.uid]: cleanEmail },
+      };
+    }
+  }
+
+  // 3. Create a brand new workspace + first school year automatically
+  const displayName = user.displayName || cleanEmail.split("@")[0] || "PE Teacher";
   const newWorkspace = {
     name: `${displayName}'s PE Classes`,
     schoolName: "Menifee Union School District",
     ownerUid: user.uid,
     teacherUids: [user.uid],
-    teacherEmails: user.email ? { [user.uid]: user.email } : {},
+    suspendedUids: [],
+    teacherEmails: cleanEmail ? { [user.uid]: cleanEmail } : {},
+    pendingTeacherEmails: [],
     joinCode: generateJoinCode(),
     themeColor: "#0f4c81",
+    logoDataUrl: "",
     exercises: DEFAULT_EXERCISES,
     createdAt: serverTimestamp(),
   };
   const wsRef = await addDoc(collection(db, "workspaces"), newWorkspace);
 
-  // Create initial school year
   const yearLabel = getSuggestedSchoolYearLabel();
   await addDoc(collection(db, "workspaces", wsRef.id, "schoolYears"), {
     label: yearLabel,
@@ -250,16 +585,23 @@ export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {
     throw new Error(`No PE workspace found with code "${cleanCode}".`);
   }
   const wsDoc = snap.docs[0];
+  const cleanEmail = String(user.email || "").trim().toLowerCase();
   await updateDoc(doc(db, "workspaces", wsDoc.id), {
     teacherUids: arrayUnion(user.uid),
-    ...(user.email ? { [`teacherEmails.${user.uid}`]: user.email } : {}),
+    ...(cleanEmail ? { [`teacherEmails.${user.uid}`]: cleanEmail } : {}),
   });
   return { id: wsDoc.id, ...wsDoc.data() };
 }
 
 export function subscribeWorkspace(workspaceId, callback, demoMode = false) {
+  if (!workspaceId) return () => {};
   if (demoMode) {
-    const emit = () => callback(readDemoState().workspace);
+    const emit = () => {
+      const ws = (readDemoState().workspaces || []).find(
+        (w) => w.id === workspaceId
+      );
+      if (ws) callback(ws);
+    };
     emit();
     demoListeners.add(emit);
     return () => demoListeners.delete(emit);
@@ -274,19 +616,284 @@ export function subscribeWorkspace(workspaceId, callback, demoMode = false) {
 export async function updateWorkspace(workspaceId, patch, demoMode = false) {
   if (demoMode) {
     const state = readDemoState();
-    state.workspace = { ...state.workspace, ...patch };
+    state.workspaces = (state.workspaces || []).map((w) =>
+      w.id === workspaceId ? { ...w, ...patch } : w
+    );
     writeDemoState(state);
     return;
   }
   await updateDoc(doc(db, "workspaces", workspaceId), patch);
 }
 
+// ---------- Super Admin Operations ----------
+
+export function subscribeAllWorkspaces(callback, demoMode = false) {
+  if (demoMode) {
+    const emit = () => callback([...(readDemoState().workspaces || [])]);
+    emit();
+    demoListeners.add(emit);
+    return () => demoListeners.delete(emit);
+  }
+  return onSnapshot(collection(db, "workspaces"), (snap) => {
+    const list = (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    callback(list);
+  });
+}
+
+export function subscribeAllUsers(callback, demoMode = false) {
+  if (demoMode) {
+    const emit = () => callback([...(readDemoState().users || [])]);
+    emit();
+    demoListeners.add(emit);
+    return () => demoListeners.delete(emit);
+  }
+  return onSnapshot(collection(db, "users"), (snap) => {
+    const list = (snap?.docs || []).map((d) => ({ id: d.id, ...d.data() }));
+    list.sort((a, b) => String(a.email || "").localeCompare(String(b.email || "")));
+    callback(list);
+  });
+}
+
+export async function adminCreateWorkspace(
+  { name, schoolName, teacherEmail, adminUid },
+  demoMode = false
+) {
+  const cleanEmail = String(teacherEmail || "").trim().toLowerCase();
+  const payload = {
+    name: String(name || "").trim() || "New PE Workspace",
+    schoolName: String(schoolName || "").trim() || "Menifee Union School District",
+    ownerUid: adminUid || "admin",
+    teacherUids: [],
+    suspendedUids: [],
+    teacherEmails: {},
+    pendingTeacherEmails: cleanEmail ? [cleanEmail] : [],
+    joinCode: generateJoinCode(),
+    themeColor: "#0f4c81",
+    logoDataUrl: "",
+    exercises: DEFAULT_EXERCISES,
+  };
+
+  if (demoMode) {
+    const state = readDemoState();
+    const id = generateId("ws");
+    const yrId = generateId("yr");
+    const yearLabel = getSuggestedSchoolYearLabel();
+    const created = { id, ...payload, createdAt: Date.now() };
+    state.workspaces = [...(state.workspaces || []), created];
+    state.schoolYearsByWorkspace[id] = [
+      {
+        id: yrId,
+        label: yearLabel,
+        name: `${yearLabel} PE Classes`,
+        archived: false,
+        periods: createDefaultPeriods(),
+        createdAt: Date.now(),
+      },
+    ];
+    state.studentsByYear[yrId] = [];
+    state.activitiesByYear[yrId] = [];
+    state.reportBatchesByWorkspace[id] = [];
+    writeDemoState(state);
+    return created;
+  }
+
+  // If teacher already exists in users directory, link their uid immediately
+  if (cleanEmail) {
+    const userSnap = await getDocs(
+      query(collection(db, "users"), where("email", "==", cleanEmail))
+    );
+    if (!userSnap.empty) {
+      const u = userSnap.docs[0].data();
+      payload.teacherUids = [u.uid];
+      payload.ownerUid = u.uid;
+      payload.teacherEmails = { [u.uid]: cleanEmail };
+      payload.pendingTeacherEmails = [];
+    }
+  }
+
+  const wsRef = await addDoc(collection(db, "workspaces"), {
+    ...payload,
+    createdAt: serverTimestamp(),
+  });
+
+  const yearLabel = getSuggestedSchoolYearLabel();
+  await addDoc(collection(db, "workspaces", wsRef.id, "schoolYears"), {
+    label: yearLabel,
+    name: `${yearLabel} PE Classes`,
+    archived: false,
+    periods: createDefaultPeriods(),
+    createdAt: serverTimestamp(),
+  });
+
+  return { id: wsRef.id, ...payload };
+}
+
+export async function adminAddTeacherToWorkspace(
+  workspaceId,
+  rawEmail,
+  allUsers = [],
+  demoMode = false
+) {
+  const cleanEmail = String(rawEmail || "").trim().toLowerCase();
+  if (!cleanEmail) throw new Error("Enter a valid teacher email address.");
+
+  const matchedUser = (allUsers || []).find(
+    (u) => String(u.email || "").trim().toLowerCase() === cleanEmail
+  );
+
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      if (w.id !== workspaceId) return w;
+      if (matchedUser?.uid) {
+        return {
+          ...w,
+          teacherUids: Array.from(
+            new Set([...(w.teacherUids || []), matchedUser.uid])
+          ),
+          teacherEmails: {
+            ...w.teacherEmails,
+            [matchedUser.uid]: cleanEmail,
+          },
+          suspendedUids: (w.suspendedUids || []).filter(
+            (id) => id !== matchedUser.uid
+          ),
+        };
+      }
+      return {
+        ...w,
+        pendingTeacherEmails: Array.from(
+          new Set([...(w.pendingTeacherEmails || []), cleanEmail])
+        ),
+      };
+    });
+    writeDemoState(state);
+    return;
+  }
+
+  if (matchedUser?.uid) {
+    await updateDoc(doc(db, "workspaces", workspaceId), {
+      teacherUids: arrayUnion(matchedUser.uid),
+      suspendedUids: arrayRemove(matchedUser.uid),
+      [`teacherEmails.${matchedUser.uid}`]: cleanEmail,
+    });
+  } else {
+    await updateDoc(doc(db, "workspaces", workspaceId), {
+      pendingTeacherEmails: arrayUnion(cleanEmail),
+    });
+  }
+}
+
+export async function adminRemoveTeacherFromWorkspace(
+  workspaceId,
+  { uid, pendingEmail },
+  demoMode = false
+) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      if (w.id !== workspaceId) return w;
+      const nextEmails = { ...w.teacherEmails };
+      if (uid) delete nextEmails[uid];
+      return {
+        ...w,
+        teacherUids: uid
+          ? (w.teacherUids || []).filter((id) => id !== uid)
+          : w.teacherUids || [],
+        suspendedUids: uid
+          ? (w.suspendedUids || []).filter((id) => id !== uid)
+          : w.suspendedUids || [],
+        teacherEmails: nextEmails,
+        pendingTeacherEmails: pendingEmail
+          ? (w.pendingTeacherEmails || []).filter((e) => e !== pendingEmail)
+          : w.pendingTeacherEmails || [],
+      };
+    });
+    writeDemoState(state);
+    return;
+  }
+
+  const patch = {};
+  if (uid) {
+    patch.teacherUids = arrayRemove(uid);
+    patch.suspendedUids = arrayRemove(uid);
+    patch[`teacherEmails.${uid}`] = deleteField();
+  }
+  if (pendingEmail) {
+    patch.pendingTeacherEmails = arrayRemove(pendingEmail);
+  }
+  await updateDoc(doc(db, "workspaces", workspaceId), patch);
+}
+
+export async function adminToggleSuspendTeacher(
+  workspaceId,
+  uid,
+  shouldSuspend,
+  demoMode = false
+) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      if (w.id !== workspaceId) return w;
+      const cur = Array.isArray(w.suspendedUids) ? w.suspendedUids : [];
+      return {
+        ...w,
+        suspendedUids: shouldSuspend
+          ? Array.from(new Set([...cur, uid]))
+          : cur.filter((id) => id !== uid),
+      };
+    });
+    writeDemoState(state);
+    return;
+  }
+  await updateDoc(doc(db, "workspaces", workspaceId), {
+    suspendedUids: shouldSuspend ? arrayUnion(uid) : arrayRemove(uid),
+  });
+}
+
+export async function adminToggleDisableUser(
+  uid,
+  shouldDisable,
+  demoMode = false
+) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.users = (state.users || []).map((u) =>
+      u.uid === uid ? { ...u, disabled: shouldDisable } : u
+    );
+    writeDemoState(state);
+    return;
+  }
+  await updateDoc(doc(db, "users", uid), { disabled: shouldDisable });
+}
+
+export async function adminDeleteWorkspace(workspaceId, demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).filter(
+      (w) => w.id !== workspaceId
+    );
+    delete state.schoolYearsByWorkspace[workspaceId];
+    delete state.reportBatchesByWorkspace[workspaceId];
+    writeDemoState(state);
+    return;
+  }
+  await deleteDoc(doc(db, "workspaces", workspaceId));
+}
+
 // ---------- School Years Operations ----------
 
 export function subscribeSchoolYears(workspaceId, callback, demoMode = false) {
+  if (!workspaceId) {
+    callback([]);
+    return () => {};
+  }
   if (demoMode) {
     const emit = () => {
-      const years = [...(readDemoState().schoolYears || [])].sort((a, b) =>
+      const years = [
+        ...(readDemoState().schoolYearsByWorkspace?.[workspaceId] || []),
+      ].sort((a, b) =>
         String(b.label || "").localeCompare(String(a.label || ""))
       );
       callback(years);
@@ -316,14 +923,18 @@ export async function createSchoolYear(
     label: cleanLabel,
     name: String(name || "").trim() || `${cleanLabel} PE Classes`,
     archived: false,
-    periods: Array.isArray(periods) && periods.length === 6 ? periods : createDefaultPeriods(),
+    periods:
+      Array.isArray(periods) && periods.length === 6
+        ? periods
+        : createDefaultPeriods(),
   };
 
   if (demoMode) {
     const state = readDemoState();
     const id = generateId("yr");
     const created = { id, ...payload, createdAt: Date.now() };
-    state.schoolYears = [created, ...(state.schoolYears || [])];
+    const existing = state.schoolYearsByWorkspace[workspaceId] || [];
+    state.schoolYearsByWorkspace[workspaceId] = [created, ...existing];
     state.studentsByYear[id] = [];
     state.activitiesByYear[id] = [];
     writeDemoState(state);
@@ -348,13 +959,16 @@ export async function updateSchoolYear(
 ) {
   if (demoMode) {
     const state = readDemoState();
-    state.schoolYears = (state.schoolYears || []).map((y) =>
-      y.id === yearId ? { ...y, ...patch } : y
-    );
+    state.schoolYearsByWorkspace[workspaceId] = (
+      state.schoolYearsByWorkspace[workspaceId] || []
+    ).map((y) => (y.id === yearId ? { ...y, ...patch } : y));
     writeDemoState(state);
     return;
   }
-  await updateDoc(doc(db, "workspaces", workspaceId, "schoolYears", yearId), patch);
+  await updateDoc(
+    doc(db, "workspaces", workspaceId, "schoolYears", yearId),
+    patch
+  );
 }
 
 // ---------- Students (Rosters) Operations ----------
@@ -365,7 +979,7 @@ export function subscribeStudents(
   callback,
   demoMode = false
 ) {
-  if (!yearId) {
+  if (!workspaceId || !yearId) {
     callback([]);
     return () => {};
   }
@@ -386,7 +1000,14 @@ export function subscribeStudents(
   }
 
   const q = query(
-    collection(db, "workspaces", workspaceId, "schoolYears", yearId, "students"),
+    collection(
+      db,
+      "workspaces",
+      workspaceId,
+      "schoolYears",
+      yearId,
+      "students"
+    ),
     orderBy("lastName", "asc")
   );
   return onSnapshot(q, (snap) => {
@@ -395,7 +1016,12 @@ export function subscribeStudents(
   });
 }
 
-export async function addStudent(workspaceId, yearId, studentData, demoMode = false) {
+export async function addStudent(
+  workspaceId,
+  yearId,
+  studentData,
+  demoMode = false
+) {
   const payload = {
     period: Number(studentData.period) || 1,
     firstName: String(studentData.firstName || "").trim(),
@@ -411,13 +1037,23 @@ export async function addStudent(workspaceId, yearId, studentData, demoMode = fa
     const state = readDemoState();
     const id = generateId("stu");
     const list = state.studentsByYear[yearId] || [];
-    state.studentsByYear[yearId] = [...list, { id, ...payload, createdAt: Date.now() }];
+    state.studentsByYear[yearId] = [
+      ...list,
+      { id, ...payload, createdAt: Date.now() },
+    ];
     writeDemoState(state);
     return id;
   }
 
   const ref = await addDoc(
-    collection(db, "workspaces", workspaceId, "schoolYears", yearId, "students"),
+    collection(
+      db,
+      "workspaces",
+      workspaceId,
+      "schoolYears",
+      yearId,
+      "students"
+    ),
     {
       ...payload,
       createdAt: serverTimestamp(),
@@ -486,7 +1122,6 @@ export async function bulkImportStudents(
     return { addedCount, updatedCount };
   }
 
-  // Firestore batch limit is 500 writes per batch; chunk safely at 400
   const colRef = collection(
     db,
     "workspaces",
@@ -496,8 +1131,8 @@ export async function bulkImportStudents(
     "students"
   );
 
-  for (let i = 0; i < parsedRows.length; i += 400) {
-    const chunk = parsedRows.slice(i, i + 400);
+  for (let i = 0; i < parsedRows.length; i += 15) {
+    const chunk = parsedRows.slice(i, i + 15);
     const batch = writeBatch(db);
     chunk.forEach((row) => {
       const sidKey = String(row.studentId || "").trim().toLowerCase();
@@ -543,8 +1178,8 @@ export async function updateStudent(
 ) {
   if (demoMode) {
     const state = readDemoState();
-    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map((s) =>
-      s.id === studentDocId ? { ...s, ...patch } : s
+    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map(
+      (s) => (s.id === studentDocId ? { ...s, ...patch } : s)
     );
     writeDemoState(state);
     return;
@@ -569,23 +1204,30 @@ export async function bulkUpdateStudentGroups(
   updates,
   demoMode = false
 ) {
-  // updates: [{ id, group }]
   if (demoMode) {
     const map = new Map(updates.map((u) => [u.id, u.group]));
     const state = readDemoState();
-    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map((s) =>
-      map.has(s.id) ? { ...s, group: map.get(s.id) } : s
+    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map(
+      (s) => (map.has(s.id) ? { ...s, group: map.get(s.id) } : s)
     );
     writeDemoState(state);
     return;
   }
 
-  for (let i = 0; i < updates.length; i += 400) {
-    const chunk = updates.slice(i, i + 400);
+  for (let i = 0; i < updates.length; i += 15) {
+    const chunk = updates.slice(i, i + 15);
     const batch = writeBatch(db);
     chunk.forEach(({ id, group }) => {
       batch.update(
-        doc(db, "workspaces", workspaceId, "schoolYears", yearId, "students", id),
+        doc(
+          db,
+          "workspaces",
+          workspaceId,
+          "schoolYears",
+          yearId,
+          "students",
+          id
+        ),
         { group }
       );
     });
@@ -628,7 +1270,7 @@ export function subscribeActivities(
   callback,
   demoMode = false
 ) {
-  if (!yearId) {
+  if (!workspaceId || !yearId) {
     callback([]);
     return () => {};
   }
@@ -636,7 +1278,8 @@ export function subscribeActivities(
   if (demoMode) {
     const emit = () => {
       const list = [...(readDemoState().activitiesByYear?.[yearId] || [])].sort(
-        (a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)
+        (a, b) =>
+          (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0)
       );
       callback(list);
     };
@@ -646,7 +1289,14 @@ export function subscribeActivities(
   }
 
   const q = query(
-    collection(db, "workspaces", workspaceId, "schoolYears", yearId, "activities"),
+    collection(
+      db,
+      "workspaces",
+      workspaceId,
+      "schoolYears",
+      yearId,
+      "activities"
+    ),
     orderBy("createdAt", "desc")
   );
   return onSnapshot(q, (snap) => {
@@ -696,7 +1346,14 @@ export async function createActivity(
   }
 
   const ref = await addDoc(
-    collection(db, "workspaces", workspaceId, "schoolYears", yearId, "activities"),
+    collection(
+      db,
+      "workspaces",
+      workspaceId,
+      "schoolYears",
+      yearId,
+      "activities"
+    ),
     {
       ...payload,
       createdAt: serverTimestamp(),
@@ -715,16 +1372,17 @@ export async function saveActivityResults(
 ) {
   if (demoMode) {
     const state = readDemoState();
-    state.activitiesByYear[yearId] = (state.activitiesByYear[yearId] || []).map(
-      (a) =>
-        a.id === activityId
-          ? {
-              ...a,
-              results,
-              status: status || a.status,
-              updatedAt: Date.now(),
-            }
-          : a
+    state.activitiesByYear[yearId] = (
+      state.activitiesByYear[yearId] || []
+    ).map((a) =>
+      a.id === activityId
+        ? {
+            ...a,
+            results,
+            status: status || a.status,
+            updatedAt: Date.now(),
+          }
+        : a
     );
     writeDemoState(state);
     return;
@@ -756,9 +1414,9 @@ export async function deleteActivity(
 ) {
   if (demoMode) {
     const state = readDemoState();
-    state.activitiesByYear[yearId] = (state.activitiesByYear[yearId] || []).filter(
-      (a) => a.id !== activityId
-    );
+    state.activitiesByYear[yearId] = (
+      state.activitiesByYear[yearId] || []
+    ).filter((a) => a.id !== activityId);
     writeDemoState(state);
     return;
   }
@@ -775,7 +1433,92 @@ export async function deleteActivity(
   );
 }
 
-// ---------- Cross-Year Historical Fetch (for Student Longitudinal Lookup) ----------
+// ---------- Shareable Batch Report Links ----------
+
+export async function createReportBatch(
+  workspaceId,
+  batchPayload,
+  demoMode = false
+) {
+  if (demoMode) {
+    const state = readDemoState();
+    const id = generateId("rpt");
+    const created = { id, ...batchPayload, createdAt: Date.now() };
+    const existing = state.reportBatchesByWorkspace?.[workspaceId] || [];
+    state.reportBatchesByWorkspace = {
+      ...state.reportBatchesByWorkspace,
+      [workspaceId]: [created, ...existing],
+    };
+    writeDemoState(state);
+    return created;
+  }
+
+  const ref = await addDoc(
+    collection(db, "workspaces", workspaceId, "reportBatches"),
+    {
+      ...batchPayload,
+      createdAt: serverTimestamp(),
+    }
+  );
+  return { id: ref.id, ...batchPayload };
+}
+
+export async function getReportBatch(workspaceId, batchId, demoMode = false) {
+  if (demoMode) {
+    const list = readDemoState().reportBatchesByWorkspace?.[workspaceId] || [];
+    return list.find((b) => b.id === batchId) || null;
+  }
+  const snap = await getDoc(
+    doc(db, "workspaces", workspaceId, "reportBatches", batchId)
+  );
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+}
+
+export function subscribeReportBatches(
+  workspaceId,
+  callback,
+  demoMode = false
+) {
+  if (!workspaceId) {
+    callback([]);
+    return () => {};
+  }
+  if (demoMode) {
+    const emit = () => {
+      callback([
+        ...(readDemoState().reportBatchesByWorkspace?.[workspaceId] || []),
+      ]);
+    };
+    emit();
+    demoListeners.add(emit);
+    return () => demoListeners.delete(emit);
+  }
+  const q = query(
+    collection(db, "workspaces", workspaceId, "reportBatches"),
+    orderBy("createdAt", "desc")
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback((snap?.docs || []).map((d) => ({ id: d.id, ...d.data() })));
+    },
+    () => callback([])
+  );
+}
+
+export async function deleteReportBatch(workspaceId, batchId, demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.reportBatchesByWorkspace[workspaceId] = (
+      state.reportBatchesByWorkspace?.[workspaceId] || []
+    ).filter((b) => b.id !== batchId);
+    writeDemoState(state);
+    return;
+  }
+  await deleteDoc(doc(db, "workspaces", workspaceId, "reportBatches", batchId));
+}
+
+// ---------- Cross-Year Historical Fetch ----------
 
 export async function fetchAllYearsActivities(
   workspaceId,
@@ -814,5 +1557,3 @@ export async function fetchAllYearsActivities(
   );
   return results;
 }
-
-export { setDoc };

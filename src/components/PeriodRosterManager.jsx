@@ -1000,7 +1000,7 @@ export default function PeriodRosterManager({
                       key={stu.id}
                       className={!isActive ? "opacity-50 bg-slate-50" : ""}
                     >
-                      <td className="py-2.5 px-4 font-semibold text-slate-900">
+                      <td className="py-2.5 px-4 font-semibold text-[17px] text-slate-900">
                         {stu.lastName}, {stu.firstName}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-xs text-slate-600">

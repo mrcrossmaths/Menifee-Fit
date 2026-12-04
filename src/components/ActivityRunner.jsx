@@ -41,6 +41,8 @@ export default function ActivityRunner({
   const [manualTimeDraft, setManualTimeDraft] = useState("");
 
   const inputRefs = useRef({});
+  const pointerStartRef = useRef(null);
+  const didDragScrollRef = useRef(false);
 
   // Sync if activity ID changes
   useEffect(() => {
@@ -245,17 +247,19 @@ export default function ActivityRunner({
     }));
   };
 
-  // Stopwatch handlers (same proven pattern as xc-practice-pwa)
-  const handleStartPause = () => {
-    if (running) {
-      setElapsedBeforePause((prev) => prev + Math.max(0, Date.now() - startTime));
-      setRunning(false);
-    } else {
-      const t = Date.now();
-      setStartTime(t);
-      setNow(t);
-      setRunning(true);
-    }
+  // Stopwatch handlers: separate Start, Stop, and Reset Clock
+  const handleStartClock = () => {
+    if (running) return;
+    const t = Date.now();
+    setStartTime(t);
+    setNow(t);
+    setRunning(true);
+  };
+
+  const handleStopClock = () => {
+    if (!running) return;
+    setElapsedBeforePause((prev) => prev + Math.max(0, Date.now() - startTime));
+    setRunning(false);
   };
 
   const handleResetClock = () => {
@@ -272,7 +276,25 @@ export default function ActivityRunner({
     setElapsedBeforePause(0);
   };
 
+  const handleGridPointerDown = (e) => {
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    didDragScrollRef.current = false;
+  };
+
+  const handleGridPointerMove = (e) => {
+    if (!pointerStartRef.current) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      didDragScrollRef.current = true;
+    }
+  };
+
   const handleTapStudentTimer = (student) => {
+    if (didDragScrollRef.current) {
+      didDragScrollRef.current = false;
+      return;
+    }
     const existing = resultsMap?.[student.id];
     const hasTime = existing?.timeMs > 0;
 
@@ -294,19 +316,40 @@ export default function ActivityRunner({
     }
 
     const capturedMs = Math.round(currentElapsedMs);
-    setDirty(true);
-    setSaveMessage("");
-    setResultsMap((prev) => ({
-      ...prev,
+    const nextResults = {
+      ...resultsMap,
       [student.id]: buildResultRecord(student, {
         timeMs: capturedMs,
         status: "recorded",
       }),
-    }));
+    };
+    setDirty(true);
+    setSaveMessage("");
+    setResultsMap(nextResults);
+
+    // Auto-stop the clock when ALL runners in the activity have been stopped (or marked absent/exempt)
+    const allStopped =
+      activityStudents.length > 0 &&
+      activityStudents.every((s) => {
+        const r = nextResults[s.id];
+        return (
+          r &&
+          (Number(r.timeMs) > 0 ||
+            r.status === "absent" ||
+            r.status === "exempt")
+        );
+      });
+
+    if (allStopped && running) {
+      setElapsedBeforePause(capturedMs);
+      setStartTime(null);
+      setRunning(false);
+    }
   };
 
   const openManualTimeEdit = (e, student) => {
     e.stopPropagation();
+    if (running) return;
     const existingMs = resultsMap?.[student.id]?.timeMs;
     setManualEditStudent(student);
     setManualTimeDraft(existingMs > 0 ? formatDuration(existingMs) : "");
@@ -385,256 +428,254 @@ export default function ActivityRunner({
       : 0;
 
   return (
-    <div className="space-y-5">
-      {/* Header Bar */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleBack}
-                className="text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg px-2.5 py-1 bg-slate-50"
-              >
-                ← All Activities
-              </button>
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                Period {activity.period}
-              </span>
-              <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
-                {activity.exerciseName}
-              </span>
-              <span
-                className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                  isTimed
-                    ? "bg-indigo-100 text-indigo-800"
-                    : "bg-emerald-100 text-emerald-800"
-                }`}
-              >
-                {isTimed ? "Timed Event" : `Count (${activity.unit || "score"})`}
-              </span>
-              <span className="text-xs text-slate-500">{activity.date}</span>
-            </div>
-            <h2 className="text-lg font-bold text-slate-900">
+    <div className={isTimed ? "space-y-2" : "space-y-5"}>
+      {/* Header Bar (compact for Timed mode so 50+ students fit on one iPad screen) */}
+      <div
+        className={`bg-white rounded-xl shadow-xs border border-slate-200 ${
+          isTimed ? "px-3 py-2 space-y-1.5" : "rounded-2xl p-4 space-y-3"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={handleBack}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg px-2 py-1 bg-slate-50 shrink-0"
+            >
+              ← Back
+            </button>
+            <h2
+              className={`font-bold text-slate-900 truncate ${
+                isTimed ? "text-sm" : "text-lg"
+              }`}
+            >
               {activity.title}
             </h2>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+              P{activity.period}
+            </span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+              {activity.exerciseName}
+            </span>
+            {!isTimed && (
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                Count ({activity.unit || "score"})
+              </span>
+            )}
+            <span className="text-[11px] text-slate-500">{activity.date}</span>
+            {saveMessage && (
+              <span className="text-[11px] font-semibold text-emerald-700">
+                • {saveMessage}
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-xs text-slate-600 font-semibold mr-1">
+              {recordedCount}/{activityStudents.length} ({progressPct}%)
+            </span>
             <button
               type="button"
               disabled={saving}
               onClick={() => handleSave("in_progress")}
-              className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs sm:text-sm font-bold"
+              className="px-2.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs font-bold"
             >
-              {saving ? "Saving..." : dirty ? "Save Progress *" : "Save Progress"}
+              {saving ? "Saving..." : dirty ? "Save *" : "Save"}
             </button>
             <button
               type="button"
               disabled={saving}
               onClick={() => handleSave("completed")}
-              className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs sm:text-sm font-bold"
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold"
             >
-              Save &amp; Complete
+              Complete
             </button>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-xs text-slate-600">
-            <span>
-              <strong>{recordedCount}</strong> of{" "}
-              <strong>{activityStudents.length}</strong> students recorded (
-              {progressPct}%)
-            </span>
-            {saveMessage && (
-              <span className="font-semibold text-emerald-700">
-                {saveMessage}
-              </span>
-            )}
-          </div>
-          <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-emerald-600 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+        {/* Slim Progress Bar */}
+        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div
+            className="h-full bg-emerald-600 transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
         </div>
       </div>
 
-      {/* TIMED MODE: Stopwatch + Tap-Student-to-Stop Grid */}
+      {/* TIMED MODE: Compact Sticky Stopwatch Bar + High-Density 50-Student iPad Grid */}
       {isTimed && (
         <>
-          <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs uppercase tracking-wider text-sky-300 font-bold">
-                {activity.exerciseName} • Period {activity.period}
-              </span>
-              <span className="text-xs text-slate-300">
-                {recordedCount} / {activityStudents.length} finished
-              </span>
-            </div>
-
-            <div className="text-5xl sm:text-6xl font-mono font-bold tracking-tight text-center py-2">
-              {formatDuration(currentElapsedMs)}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                onClick={handleStartPause}
-                className={`py-3 rounded-xl font-bold text-sm sm:text-base transition ${
+          <div className="bg-slate-900 text-white rounded-xl px-3 py-2 shadow-md sticky top-1 z-20 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="text-2xl sm:text-3xl font-mono font-extrabold tracking-tight tabular-nums">
+                {formatDuration(currentElapsedMs)}
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
                   running
-                    ? "bg-amber-500 hover:bg-amber-600 text-slate-950"
-                    : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                    ? "bg-emerald-500/20 text-emerald-300"
+                    : "bg-slate-700 text-slate-300"
                 }`}
               >
-                {running
-                  ? "Pause"
-                  : elapsedBeforePause > 0
-                  ? "Resume"
-                  : "Start"}
+                {running ? "Running" : "Stopped"} • {recordedCount}/
+                {activityStudents.length}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={running}
+                onClick={handleStartClock}
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm transition"
+              >
+                Start
               </button>
 
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => handleSave(activity.status)}
-                className="py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-bold text-sm sm:text-base"
+                disabled={!running}
+                onClick={handleStopClock}
+                className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs sm:text-sm transition"
               >
-                {saving ? "Saving..." : "Save Times"}
+                Stop
               </button>
 
               <button
                 type="button"
                 onClick={handleResetClock}
-                className="py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm sm:text-base"
+                className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold text-xs sm:text-sm transition"
               >
                 Reset Clock
               </button>
+
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter..."
+                className="w-24 sm:w-28 rounded-lg px-2 py-1 text-xs bg-slate-800 border border-slate-700 text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
+              />
+
+              <select
+                aria-label="Sort students"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value)}
+                className="rounded-lg px-2 py-1 text-xs bg-slate-800 border border-slate-700 text-white font-medium focus:outline-none"
+              >
+                <option value="unfinished">Unfinished First</option>
+                <option value="lastName">Last (A–Z)</option>
+                <option value="firstName">First (A–Z)</option>
+              </select>
             </div>
           </div>
 
-          {/* Filter & Tap Grid */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Tap Each Student to Stop Their Timer ({displayedStudents.length})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Tap once to capture finish time • Tap again to undo • Use Edit to type a time manually
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter student..."
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
-                />
-                <select
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value)}
-                  className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-medium"
-                >
-                  <option value="unfinished">Unfinished First</option>
-                  <option value="lastName">Last Name (A–Z)</option>
-                  <option value="firstName">First Name (A–Z)</option>
-                </select>
-              </div>
-            </div>
+          {/* High-Density Tap-to-Stop Student Grid with dedicated right-side scrollbar & scroll-tap guard */}
+          <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-1.5">
+            <div
+              onPointerDown={handleGridPointerDown}
+              onPointerMove={handleGridPointerMove}
+              onPointerUp={() => {
+                pointerStartRef.current = null;
+              }}
+              onPointerCancel={() => {
+                pointerStartRef.current = null;
+                didDragScrollRef.current = false;
+              }}
+              className="runner-scroll-area max-h-[calc(100vh-155px)] overflow-y-auto pr-2.5"
+            >
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1.5">
+                {displayedStudents.map((stu) => {
+                  const res = resultsMap?.[stu.id];
+                  const isAbsent = res?.status === "absent";
+                  const isExempt = res?.status === "exempt";
+                  const isFinished = res?.timeMs > 0;
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              {displayedStudents.map((stu) => {
-                const res = resultsMap?.[stu.id];
-                const isAbsent = res?.status === "absent";
-                const isExempt = res?.status === "exempt";
-                const isFinished = res?.timeMs > 0;
-
-                return (
-                  <div
-                    key={stu.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleTapStudentTimer(stu)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleTapStudentTimer(stu);
-                      }
-                    }}
-                    className={`p-3 rounded-xl border text-left transition cursor-pointer select-none flex flex-col justify-between gap-2 ${
-                      isFinished
-                        ? "bg-emerald-700 border-emerald-800 text-white shadow"
-                        : isAbsent || isExempt
-                        ? "bg-slate-200 border-slate-300 text-slate-600"
-                        : "bg-slate-50 hover:bg-sky-50 border-slate-200 text-slate-900 active:scale-[0.98]"
-                    }`}
-                  >
-                    <div>
-                      <div className="font-bold text-sm leading-tight truncate">
+                  return (
+                    <div
+                      key={stu.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleTapStudentTimer(stu)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleTapStudentTimer(stu);
+                        }
+                      }}
+                      className={`px-2 py-1.5 rounded-lg border text-left transition cursor-pointer select-none flex flex-col justify-between gap-1 ${
+                        isFinished
+                          ? "bg-emerald-700 border-emerald-800 text-white shadow-xs"
+                          : isAbsent || isExempt
+                          ? "bg-slate-200 border-slate-300 text-slate-600"
+                          : "bg-slate-50 hover:bg-sky-50 border-slate-200 text-slate-900 active:scale-[0.98]"
+                      }`}
+                    >
+                      <div className="font-bold text-[17px] leading-tight truncate">
                         {stu.firstName} {stu.lastName}
                       </div>
-                      <div
-                        className={`text-[11px] truncate mt-0.5 ${
-                          isFinished ? "text-emerald-100" : "text-slate-500"
-                        }`}
-                      >
-                        {stu.studentId ? `#${stu.studentId}` : ""}
-                        {stu.gradeLevel ? ` • Gr ${stu.gradeLevel}` : ""}
-                        {stu.group ? ` • ${stu.group}` : ""}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center justify-between gap-1 pt-1">
-                      <span className="font-mono text-sm font-bold">
-                        {isFinished
-                          ? formatDuration(res.timeMs)
-                          : isAbsent
-                          ? "Absent"
-                          : isExempt
-                          ? "Exempt"
-                          : currentElapsedMs > 0
-                          ? `${formatDuration(currentElapsedMs)}`
-                          : "Ready"}
-                      </span>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => openManualTimeEdit(e, stu)}
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                            isFinished
-                              ? "bg-emerald-800 text-emerald-100 hover:bg-emerald-900"
-                              : "bg-white border border-slate-300 text-slate-700 hover:bg-slate-100"
-                          }`}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
+                      <div className="flex items-center justify-between gap-1">
+                        <div
+                          className="flex items-center gap-1 shrink-0"
                           onClick={(e) => {
-                            e.stopPropagation();
-                            handleSetStatus(stu, "absent");
+                            if (!running) e.stopPropagation();
                           }}
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
-                            isAbsent
-                              ? "bg-amber-600 text-white"
-                              : isFinished
-                              ? "bg-emerald-800/60 text-emerald-100"
-                              : "bg-white border border-slate-300 text-slate-500 hover:bg-amber-50"
-                          }`}
                         >
-                          Abs
-                        </button>
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={(e) => openManualTimeEdit(e, stu)}
+                            className={`text-[10px] leading-none px-1.5 py-1 rounded font-semibold ${
+                              running
+                                ? "opacity-25 cursor-not-allowed pointer-events-none"
+                                : ""
+                            } ${
+                              isFinished
+                                ? "bg-emerald-800 text-emerald-100 hover:bg-emerald-900"
+                                : "bg-white border border-slate-300 text-slate-700 hover:bg-slate-100"
+                            }`}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={running}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (running) return;
+                              handleSetStatus(stu, "absent");
+                            }}
+                            className={`text-[10px] leading-none px-1.5 py-1 rounded font-semibold ${
+                              running
+                                ? "opacity-25 cursor-not-allowed pointer-events-none"
+                                : ""
+                            } ${
+                              isAbsent
+                                ? "bg-amber-600 text-white"
+                                : isFinished
+                                ? "bg-emerald-800/60 text-emerald-100"
+                                : "bg-white border border-slate-300 text-slate-500 hover:bg-amber-50"
+                            }`}
+                          >
+                            Abs
+                          </button>
+                        </div>
+
+                        {(isFinished || isAbsent || isExempt) && (
+                          <span className="font-mono text-[15px] font-bold truncate">
+                            {isFinished
+                              ? formatDuration(res.timeMs)
+                              : isAbsent
+                              ? "Abs"
+                              : "Ex"}
+                          </span>
+                        )}
                       </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         </>
@@ -696,7 +737,7 @@ export default function ActivityRunner({
                   }`}
                 >
                   <div className="min-w-[180px] flex-1">
-                    <div className="font-bold text-sm text-slate-900">
+                    <div className="font-bold text-[17px] text-slate-900 leading-snug">
                       {stu.lastName}, {stu.firstName}
                     </div>
                     <div className="text-xs text-slate-500">
@@ -770,7 +811,7 @@ export default function ActivityRunner({
                             ? "Exempt"
                             : activity.unit || "Count"
                         }
-                        className="w-24 h-9 text-center font-mono font-bold text-sm border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81] disabled:bg-slate-100"
+                        className="w-24 h-10 text-center font-mono font-bold text-[17px] border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81] disabled:bg-slate-100"
                       />
                       <button
                         type="button"

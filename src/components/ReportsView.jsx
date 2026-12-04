@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchAllYearsActivities } from "../lib/dataStore";
+import {
+  createReportBatch,
+  deleteReportBatch,
+  fetchAllYearsActivities,
+  subscribeReportBatches,
+} from "../lib/dataStore";
 import { DEFAULT_EXERCISES, PERIOD_NUMBERS } from "../lib/defaults";
 import {
   downloadCsv,
   formatDuration,
   formatScoreValue,
 } from "../lib/formatters";
+import {
+  buildClassActivitySummary,
+  buildStudentProgressSnapshot,
+} from "../lib/reportUtils";
+import StudentProgressCard from "./StudentProgressCard";
+import BatchReportViewer from "./BatchReportViewer";
 
 export default function ReportsView({
+  user,
   workspace,
   schoolYears = [],
   activeYear,
@@ -17,12 +29,27 @@ export default function ReportsView({
   onSelectPeriod,
   demoMode = false,
 }) {
-  const [subTab, setSubTab] = useState("matrix"); // "matrix" | "studentHistory"
+  const [subTab, setSubTab] = useState("classSummary"); // classSummary | studentReports | matrix | studentHistory
   const [periodFilter, setPeriodFilter] = useState(String(selectedPeriod || 1)); // "ALL" | "1".."6"
   const [scoreMode, setScoreMode] = useState("latest"); // "latest" | "best"
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Cross-year student history state
+  // Class Summary per Activity state
+  const [summaryMode, setSummaryMode] = useState("activity"); // "activity" | "exercise"
+  const [selectedActivityId, setSelectedActivityId] = useState("");
+  const [selectedSummaryExerciseId, setSelectedSummaryExerciseId] = useState("");
+
+  // Individual & Batch Progress Reports state
+  const [reportScope, setReportScope] = useState("full_year"); // "full_year" | "exercise"
+  const [reportExerciseId, setReportExerciseId] = useState("");
+  const [batchSelectedIds, setBatchSelectedIds] = useState([]);
+  const [previewStudentId, setPreviewStudentId] = useState("");
+  const [activeInlineBatch, setActiveInlineBatch] = useState(null);
+  const [creatingLink, setCreatingLink] = useState(false);
+  const [latestGeneratedLink, setLatestGeneratedLink] = useState(null);
+  const [savedBatches, setSavedBatches] = useState([]);
+
+  // Multi-year student history state
   const [historySearch, setHistorySearch] = useState("");
   const [allYearData, setAllYearData] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -35,14 +62,50 @@ export default function ReportsView({
     [workspace?.exercises]
   );
 
-  // Sync periodFilter if user switched period externally
+  const brandColor = workspace?.themeColor || "#0f4c81";
+  const logoDataUrl = workspace?.logoDataUrl || "";
+
+  useEffect(() => {
+    if (!selectedSummaryExerciseId && exercises[0]?.id) {
+      setSelectedSummaryExerciseId(exercises[0].id);
+    }
+    if (!reportExerciseId && exercises[0]?.id) {
+      setReportExerciseId(exercises[0].id);
+    }
+  }, [exercises, selectedSummaryExerciseId, reportExerciseId]);
+
   useEffect(() => {
     if (periodFilter !== "ALL") {
       setPeriodFilter(String(selectedPeriod || 1));
     }
   }, [selectedPeriod]);
 
-  // Fetch cross-year activities when user opens Student History tab
+  useEffect(() => {
+    if (!workspace?.id) return;
+    return subscribeReportBatches(workspace.id, setSavedBatches, demoMode);
+  }, [workspace?.id, demoMode]);
+
+  // Activities filtered by selected period
+  const periodFilteredActivities = useMemo(() => {
+    return (Array.isArray(activities) ? activities : []).filter(
+      (a) =>
+        periodFilter === "ALL" || Number(a.period) === Number(periodFilter)
+    );
+  }, [activities, periodFilter]);
+
+  // Default selectedActivityId to most recent matching activity
+  useEffect(() => {
+    if (
+      periodFilteredActivities.length > 0 &&
+      !periodFilteredActivities.some((a) => a.id === selectedActivityId)
+    ) {
+      setSelectedActivityId(periodFilteredActivities[0].id);
+    } else if (periodFilteredActivities.length === 0) {
+      setSelectedActivityId("");
+    }
+  }, [periodFilteredActivities, selectedActivityId]);
+
+  // Cross-year student history fetch
   useEffect(() => {
     if (subTab !== "studentHistory" || !workspace?.id) return;
     let cancelled = false;
@@ -69,7 +132,7 @@ export default function ReportsView({
         if (!q) return true;
         const hay = `${s.firstName || ""} ${s.lastName || ""} ${
           s.studentId || ""
-        } ${s.gradeLevel || ""}`.toLowerCase();
+        } ${s.gradeLevel || ""} ${s.group || ""}`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => {
@@ -82,10 +145,39 @@ export default function ReportsView({
       });
   }, [students, periodFilter, searchQuery]);
 
-  // Build lookup: studentDocId -> exerciseId -> chosen result (latest or best)
+  // Class Summary computation
+  const selectedActivityObj = useMemo(
+    () =>
+      periodFilteredActivities.find((a) => a.id === selectedActivityId) || null,
+    [periodFilteredActivities, selectedActivityId]
+  );
+
+  const selectedSummaryExerciseObj = useMemo(
+    () => exercises.find((e) => e.id === selectedSummaryExerciseId) || exercises[0],
+    [exercises, selectedSummaryExerciseId]
+  );
+
+  const classSummary = useMemo(
+    () =>
+      buildClassActivitySummary({
+        students: filteredStudents,
+        activities: periodFilteredActivities,
+        mode: summaryMode,
+        selectedActivityId,
+        selectedExercise: selectedSummaryExerciseObj,
+      }),
+    [
+      filteredStudents,
+      periodFilteredActivities,
+      summaryMode,
+      selectedActivityId,
+      selectedSummaryExerciseObj,
+    ]
+  );
+
+  // Matrix computation
   const scoreMatrix = useMemo(() => {
     const map = {};
-    // Sort activities chronologically ascending so later ones overwrite for "latest"
     const sortedActivities = [...(activities || [])].sort((a, b) =>
       String(a.date || "").localeCompare(String(b.date || ""))
     );
@@ -118,7 +210,6 @@ export default function ReportsView({
         }
 
         if (scoreMode === "latest") {
-          // Prefer a real recorded score over absent/exempt unless newer is recorded
           if (hasValidScore || prev.status !== "recorded") {
             map[stuDocId][exId] = {
               ...res,
@@ -130,7 +221,6 @@ export default function ReportsView({
           return;
         }
 
-        // scoreMode === "best"
         if (!hasValidScore) return;
         if (prev.status !== "recorded") {
           map[stuDocId][exId] = {
@@ -151,15 +241,13 @@ export default function ReportsView({
               date: act.date,
             };
           }
-        } else {
-          if (Number(res.count) > Number(prev.count)) {
-            map[stuDocId][exId] = {
-              ...res,
-              activityType: act.activityType,
-              unit: act.unit,
-              date: act.date,
-            };
-          }
+        } else if (Number(res.count) > Number(prev.count)) {
+          map[stuDocId][exId] = {
+            ...res,
+            activityType: act.activityType,
+            unit: act.unit,
+            date: act.date,
+          };
         }
       });
     });
@@ -167,7 +255,7 @@ export default function ReportsView({
     return map;
   }, [activities, scoreMode]);
 
-  // Cross-year student history flattened rows
+  // Cross-year student history rows
   const historicalRecords = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
     const rows = [];
@@ -194,7 +282,6 @@ export default function ReportsView({
             gender: res.gender || "",
             gradeLevel: res.gradeLevel || "",
             scoreDisplay: formatScoreValue(res, act.activityType, act.unit),
-            rawResult: res,
           });
         });
       });
@@ -205,6 +292,26 @@ export default function ReportsView({
     );
   }, [allYearData, historySearch]);
 
+  // Single-student preview snapshot
+  const previewStudent = useMemo(
+    () =>
+      (students || []).find((s) => s.id === previewStudentId) ||
+      filteredStudents[0] ||
+      null,
+    [students, previewStudentId, filteredStudents]
+  );
+
+  const previewSnapshot = useMemo(() => {
+    if (!previewStudent) return null;
+    return buildStudentProgressSnapshot({
+      student: previewStudent,
+      activities,
+      exercises,
+      scope: reportScope,
+      exerciseIdFilter: reportExerciseId,
+    });
+  }, [previewStudent, activities, exercises, reportScope, reportExerciseId]);
+
   if (!activeYear) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-600">
@@ -212,6 +319,159 @@ export default function ReportsView({
       </div>
     );
   }
+
+  // Full-screen 1-per-page Batch Print View
+  if (activeInlineBatch) {
+    return (
+      <BatchReportViewer
+        inlineBatch={activeInlineBatch}
+        onClose={() => setActiveInlineBatch(null)}
+        demoMode={demoMode}
+      />
+    );
+  }
+
+  const periodLabelText =
+    periodFilter === "ALL" ? "All Periods (1–6)" : `Period ${periodFilter}`;
+
+  const buildReportTitle = () => {
+    if (reportScope === "exercise") {
+      const ex = exercises.find((e) => e.id === reportExerciseId);
+      return `${ex?.name || "Activity"} Progress Report`;
+    }
+    return "Full-Year FitnessGram Progress Report";
+  };
+
+  const buildBatchPayloadForStudents = (targetStudents) => {
+    const snapshots = targetStudents.map((stu) =>
+      buildStudentProgressSnapshot({
+        student: stu,
+        activities,
+        exercises,
+        scope: reportScope,
+        exerciseIdFilter: reportExerciseId,
+      })
+    );
+    return {
+      reportTitle: buildReportTitle(),
+      scope: reportScope,
+      exerciseId: reportScope === "exercise" ? reportExerciseId : "",
+      schoolName: workspace?.schoolName || "Menifee-Fit PE",
+      workspaceName: workspace?.name || "",
+      logoDataUrl,
+      themeColor: brandColor,
+      schoolYearLabel: activeYear.label,
+      periodLabel: periodLabelText,
+      studentCount: snapshots.length,
+      generatedDate: new Date().toLocaleDateString(),
+      createdByEmail: user?.email || "",
+      snapshots,
+    };
+  };
+
+  const selectedBatchStudents = filteredStudents.filter((s) =>
+    batchSelectedIds.includes(s.id)
+  );
+
+  const handleToggleStudentCheck = (id) => {
+    setBatchSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleOpenBatchPrintView = (targetList) => {
+    if (!targetList || targetList.length === 0) {
+      alert("Select at least one student first (or click Select All).");
+      return;
+    }
+    const payload = buildBatchPayloadForStudents(targetList);
+    setActiveInlineBatch(payload);
+  };
+
+  const handleCreateShareableBatchLink = async (targetList) => {
+    if (!targetList || targetList.length === 0) {
+      alert("Select at least one student first (or click Select All).");
+      return;
+    }
+    setCreatingLink(true);
+    setLatestGeneratedLink(null);
+    try {
+      const payload = buildBatchPayloadForStudents(targetList);
+      const saved = await createReportBatch(workspace.id, payload, demoMode);
+      const url = `${window.location.origin}${window.location.pathname}?report=${encodeURIComponent(
+        `${workspace.id}:${saved.id}`
+      )}`;
+      setLatestGeneratedLink({
+        id: saved.id,
+        url,
+        title: payload.reportTitle,
+        studentCount: payload.studentCount,
+        periodLabel: payload.periodLabel,
+        batchData: saved,
+      });
+    } catch (err) {
+      alert("Could not generate shareable report link: " + err.message);
+    } finally {
+      setCreatingLink(false);
+    }
+  };
+
+  const buildMailtoHref = (linkInfo) => {
+    const to = encodeURIComponent(user?.email || "");
+    const subject = encodeURIComponent(
+      `Menifee-Fit Batch Report: ${linkInfo.title} — ${linkInfo.periodLabel} (${linkInfo.studentCount} students)`
+    );
+    const body = encodeURIComponent(
+      `Hi,\n\nYour Menifee-Fit batch progress report (${linkInfo.studentCount} student(s) — ${linkInfo.periodLabel}, ${activeYear.label}) is ready to view and print (1 student per page / Save as PDF):\n\n${linkInfo.url}\n\nNote: Sign into Menifee-Fit with your teacher account to open this report link.\n`
+    );
+    return `mailto:${to}?subject=${subject}&body=${body}`;
+  };
+
+  const handleExportClassSummaryCsv = () => {
+    const label =
+      summaryMode === "activity"
+        ? selectedActivityObj?.title || "Activity"
+        : selectedSummaryExerciseObj?.name || "Exercise";
+    const rows = [
+      ["Class Activity Summary", label],
+      ["School Year", activeYear.label, "Period", periodLabelText],
+      [
+        "Assessed",
+        `${classSummary.recordedCount} / ${classSummary.totalTargeted}`,
+        "Class Average",
+        classSummary.avgDisplay,
+        "Class Best",
+        classSummary.bestDisplay,
+      ],
+      [],
+      [
+        "Rank",
+        "Student ID",
+        "Last Name",
+        "First Name",
+        "Gender",
+        "Grade",
+        "Date",
+        "Score",
+        "Status",
+      ],
+      ...classSummary.rows.map((r, idx) => [
+        r.value !== null ? idx + 1 : "",
+        r.studentId,
+        r.lastName,
+        r.firstName,
+        r.gender,
+        r.gradeLevel,
+        r.date,
+        r.displayScore,
+        r.status,
+      ]),
+    ];
+    downloadCsv(
+      `MenifeeFit_${activeYear.label}_ClassSummary_${label.replace(/\s+/g, "_")}.csv`,
+      rows
+    );
+  };
 
   const handleExportMatrixCsv = () => {
     const headers = [
@@ -262,133 +522,683 @@ export default function ReportsView({
     );
   };
 
-  const handleExportDetailedActivitiesCsv = () => {
-    const headers = [
-      "School Year",
-      "Period",
-      "Date",
-      "Activity Title",
-      "Exercise",
-      "Type",
-      "Student ID",
-      "Last Name",
-      "First Name",
-      "Gender",
-      "Grade Level",
-      "Score",
-      "Status",
-    ];
-    const rows = [];
-    (activities || [])
-      .filter(
-        (act) =>
-          periodFilter === "ALL" || Number(act.period) === Number(periodFilter)
-      )
-      .forEach((act) => {
-        Object.values(act.results || {}).forEach((r) => {
-          rows.push([
-            activeYear.label,
-            act.period,
-            act.date || "",
-            act.title || "",
-            act.exerciseName || "",
-            act.activityType,
-            r.studentId || "",
-            r.lastName || "",
-            r.firstName || "",
-            r.gender || "",
-            r.gradeLevel || "",
-            r.status === "recorded"
-              ? act.activityType === "time"
-                ? formatDuration(r.timeMs)
-                : r.count ?? ""
-              : "",
-            r.status || "recorded",
-          ]);
-        });
-      });
-
-    downloadCsv(
-      `MenifeeFit_${activeYear.label}_Detailed_Log.csv`,
-      [headers, ...rows]
-    );
-  };
+  const BrandReportBanner = ({ title, subtitle }) => (
+    <div
+      className="p-4 border-b-2 flex flex-wrap items-center justify-between gap-3"
+      style={{ borderColor: brandColor }}
+    >
+      <div className="flex items-center gap-3">
+        {logoDataUrl && (
+          <img
+            src={logoDataUrl}
+            alt="School logo"
+            className="w-11 h-11 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+          />
+        )}
+        <div>
+          <div
+            className="text-[11px] font-extrabold uppercase tracking-wider"
+            style={{ color: brandColor }}
+          >
+            {workspace?.schoolName || "Menifee-Fit PE"}
+          </div>
+          <h3 className="text-base font-extrabold text-slate-900">{title}</h3>
+          {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+        </div>
+      </div>
+      <div className="text-right text-xs text-slate-500">
+        <div className="font-bold text-slate-700">{activeYear.label}</div>
+        <div>{periodLabelText}</div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-5">
-      {/* Report Mode Switcher & Actions */}
+      {/* Report Mode Switcher & Shared Period Filter */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 no-print">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setSubTab("matrix")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
-                subTab === "matrix"
-                  ? "bg-[#0f4c81] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              FitnessGram Summary Matrix ({activeYear.label})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab("studentHistory")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition ${
-                subTab === "studentHistory"
-                  ? "bg-[#0f4c81] text-white"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              Multi-Year Student History
-            </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: "classSummary", label: "Class Summary by Activity" },
+              {
+                id: "studentReports",
+                label: "Individual & Batch Progress Reports",
+              },
+              { id: "matrix", label: "FitnessGram Matrix" },
+              { id: "studentHistory", label: "Multi-Year History" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
+                  subTab === tab.id
+                    ? "bg-[#0f4c81] text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleExportMatrixCsv}
-              className="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 py-1.5 rounded-lg"
-            >
-              Export Summary CSV
-            </button>
-            <button
-              type="button"
-              onClick={handleExportDetailedActivitiesCsv}
-              className="text-xs border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
-            >
-              Export Full Activity Log
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="text-xs border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
-            >
-              Print
-            </button>
+          {subTab !== "studentHistory" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={periodFilter}
+                onChange={(e) => {
+                  setPeriodFilter(e.target.value);
+                  setBatchSelectedIds([]);
+                  if (e.target.value !== "ALL" && onSelectPeriod) {
+                    onSelectPeriod(Number(e.target.value));
+                  }
+                }}
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
+              >
+                <option value="ALL">All 6 Periods</option>
+                {PERIOD_NUMBERS.map((n) => (
+                  <option key={n} value={String(n)}>
+                    Period {n}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search student or ID..."
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 1. CLASS SUMMARY PER ACTIVITY */}
+      {subTab === "classSummary" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-end justify-between gap-3 no-print">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Summary Mode
+                </label>
+                <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSummaryMode("activity")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                      summaryMode === "activity"
+                        ? "bg-white text-[#0f4c81] shadow-xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    Specific Activity Session
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSummaryMode("exercise")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                      summaryMode === "exercise"
+                        ? "bg-white text-[#0f4c81] shadow-xs"
+                        : "text-slate-600"
+                    }`}
+                  >
+                    By Exercise (Latest)
+                  </button>
+                </div>
+              </div>
+
+              {summaryMode === "activity" ? (
+                <div className="min-w-[240px]">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Activity Session
+                  </label>
+                  <select
+                    value={selectedActivityId}
+                    onChange={(e) => setSelectedActivityId(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                  >
+                    {periodFilteredActivities.length === 0 ? (
+                      <option value="">No activities recorded yet</option>
+                    ) : (
+                      periodFilteredActivities.map((act) => (
+                        <option key={act.id} value={act.id}>
+                          {act.date} — {act.title} (P{act.period})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              ) : (
+                <div className="min-w-[220px]">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    FitnessGram / PE Exercise
+                  </label>
+                  <select
+                    value={selectedSummaryExerciseId}
+                    onChange={(e) => setSelectedSummaryExerciseId(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                  >
+                    {exercises.map((ex) => (
+                      <option key={ex.id} value={ex.id}>
+                        {ex.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleExportClassSummaryCsv}
+                className="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 py-2 rounded-xl"
+              >
+                Export Summary CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold px-3 py-2 rounded-xl"
+              >
+                Print Summary
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-sheet">
+            <BrandReportBanner
+              title={
+                summaryMode === "activity"
+                  ? `Class Activity Summary — ${
+                      selectedActivityObj?.title || "No Activity Selected"
+                    }`
+                  : `Class Exercise Summary — ${
+                      selectedSummaryExerciseObj?.name || ""
+                    }`
+              }
+              subtitle={
+                summaryMode === "activity" && selectedActivityObj
+                  ? `${selectedActivityObj.exerciseName} • Date: ${selectedActivityObj.date}`
+                  : `Latest recorded ${
+                      selectedSummaryExerciseObj?.name || ""
+                    } score per student`
+              }
+            />
+
+            {/* KPI Cards */}
+            <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 bg-slate-50 border-b border-slate-200">
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Assessed
+                </div>
+                <div className="text-lg font-extrabold text-slate-900 mt-0.5">
+                  {classSummary.recordedCount} / {classSummary.totalTargeted}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {classSummary.totalTargeted > 0
+                    ? `${Math.round(
+                        (classSummary.recordedCount / classSummary.totalTargeted) *
+                          100
+                      )}% complete`
+                    : "0%"}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Class Average
+                </div>
+                <div className="text-lg font-extrabold text-[#0f4c81] font-mono mt-0.5">
+                  {classSummary.avgDisplay}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Class Best
+                </div>
+                <div className="text-lg font-extrabold text-emerald-700 font-mono mt-0.5">
+                  {classSummary.bestDisplay}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Range
+                </div>
+                <div className="text-sm font-extrabold text-slate-800 font-mono mt-1">
+                  {classSummary.rangeDisplay}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Female / Male Avg
+                </div>
+                <div className="text-xs font-bold font-mono text-slate-800 mt-1 space-y-0.5">
+                  <div>F: {classSummary.femaleAvgDisplay}</div>
+                  <div>M: {classSummary.maleAvgDisplay}</div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-400">
+                  Absent / Exempt
+                </div>
+                <div className="text-lg font-extrabold text-slate-700 mt-0.5">
+                  {classSummary.absentCount} / {classSummary.exemptCount}
+                </div>
+              </div>
+            </div>
+
+            {/* Ranked Class Results Table */}
+            {classSummary.rows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No student scores found for this selection yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                      <th className="py-2.5 px-3">Rank</th>
+                      <th className="py-2.5 px-3">Student</th>
+                      <th className="py-2.5 px-3">Student ID</th>
+                      <th className="py-2.5 px-3">Gender</th>
+                      <th className="py-2.5 px-3">Grade</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3 text-right">Score</th>
+                      <th className="py-2.5 px-3 text-right">vs. Avg</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {classSummary.rows.map((r, idx) => {
+                      let vsAvg = "—";
+                      let vsPositive = null;
+                      if (r.value !== null && classSummary.avgNumeric !== null) {
+                        const diff = r.value - classSummary.avgNumeric;
+                        if (classSummary.isTimed) {
+                          const sec = Math.abs(diff) / 1000;
+                          vsAvg = `${diff <= 0 ? "-" : "+"}${sec.toFixed(1)}s`;
+                          vsPositive = diff <= 0;
+                        } else {
+                          vsAvg = `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}`;
+                          vsPositive = diff >= 0;
+                        }
+                      }
+                      return (
+                        <tr key={r.id}>
+                          <td className="py-2 px-3 font-bold text-slate-400">
+                            {r.value !== null ? `#${idx + 1}` : "—"}
+                          </td>
+                          <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900">
+                            {r.lastName}, {r.firstName}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-500">
+                            {r.studentId || "—"}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {r.gender || "—"}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {r.gradeLevel || "—"}
+                          </td>
+                          <td className="py-2 px-3 text-slate-500">
+                            {r.date || "—"}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-bold ${
+                              r.value !== null
+                                ? "text-slate-900"
+                                : "text-slate-400 font-normal"
+                            }`}
+                          >
+                            {r.displayScore}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono">
+                            <span
+                              className={
+                                vsPositive === true
+                                  ? "text-emerald-700 font-semibold"
+                                  : vsPositive === false
+                                  ? "text-amber-700"
+                                  : "text-slate-400"
+                              }
+                            >
+                              {vsAvg}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
+      )}
 
-        {subTab === "matrix" && (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-            <select
-              value={periodFilter}
-              onChange={(e) => {
-                setPeriodFilter(e.target.value);
-                if (e.target.value !== "ALL" && onSelectPeriod) {
-                  onSelectPeriod(Number(e.target.value));
-                }
-              }}
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-semibold"
-            >
-              <option value="ALL">All 6 Periods</option>
-              {PERIOD_NUMBERS.map((n) => (
-                <option key={n} value={String(n)}>
-                  Period {n}
-                </option>
-              ))}
-            </select>
+      {/* 2. INDIVIDUAL & BATCH STUDENT PROGRESS REPORTS */}
+      {subTab === "studentReports" && (
+        <div className="space-y-5">
+          {/* Controls & Batch Selector */}
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4 no-print">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Progress Report Scope
+                  </label>
+                  <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setReportScope("full_year")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                        reportScope === "full_year"
+                          ? "bg-white text-[#0f4c81] shadow-xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      Whole-Year Snapshot (All Activities)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportScope("exercise")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                        reportScope === "exercise"
+                          ? "bg-white text-[#0f4c81] shadow-xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      By Specific Exercise
+                    </button>
+                  </div>
+                </div>
 
+                {reportScope === "exercise" && (
+                  <div className="min-w-[200px]">
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Exercise
+                    </label>
+                    <select
+                      value={reportExerciseId}
+                      onChange={(e) => setReportExerciseId(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                    >
+                      {exercises.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Batch Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedBatchStudents.length === 0}
+                  onClick={() => handleOpenBatchPrintView(selectedBatchStudents)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold"
+                >
+                  Print / Save PDF ({selectedBatchStudents.length} Selected)
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingLink || selectedBatchStudents.length === 0}
+                  onClick={() =>
+                    handleCreateShareableBatchLink(selectedBatchStudents)
+                  }
+                  className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-40 text-white text-xs font-bold"
+                >
+                  {creatingLink
+                    ? "Creating Link..."
+                    : `Create Shareable Link & Email (${selectedBatchStudents.length})`}
+                </button>
+              </div>
+            </div>
+
+            {/* Latest Generated Shareable Link Banner */}
+            {latestGeneratedLink && (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-emerald-900">
+                      Batch Report Link Ready ({latestGeneratedLink.studentCount}{" "}
+                      student{latestGeneratedLink.studentCount === 1 ? "" : "s"} — 1 page per student)
+                    </div>
+                    <div className="text-[11px] font-mono text-emerald-800 break-all mt-0.5">
+                      {latestGeneratedLink.url}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(latestGeneratedLink.url);
+                        alert("Report link copied to clipboard!");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 text-xs font-bold hover:bg-emerald-100"
+                    >
+                      Copy Link
+                    </button>
+                    <a
+                      href={buildMailtoHref(latestGeneratedLink)}
+                      className="px-3 py-1.5 rounded-lg bg-[#0f4c81] text-white text-xs font-bold hover:bg-[#0c3e69]"
+                    >
+                      Email Link to Me
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveInlineBatch(latestGeneratedLink.batchData)
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800"
+                    >
+                      Open &amp; Print Now
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Student Checkbox Grid */}
+            <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  Select Students for Batch Report — {periodLabelText} (
+                  {selectedBatchStudents.length} / {filteredStudents.length}{" "}
+                  selected)
+                </span>
+                <div className="flex gap-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBatchSelectedIds(filteredStudents.map((s) => s.id))
+                    }
+                    className="text-sky-700 hover:underline font-bold"
+                  >
+                    Select ALL ({filteredStudents.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchSelectedIds([])}
+                    className="text-slate-500 hover:underline font-semibold"
+                  >
+                    Clear Selection
+                  </button>
+                </div>
+              </div>
+
+              {filteredStudents.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3 text-center">
+                  No students in {periodLabelText} match this filter.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto p-0.5">
+                  {filteredStudents.map((stu) => {
+                    const isChecked = batchSelectedIds.includes(stu.id);
+                    const isPreviewed = previewStudent?.id === stu.id;
+                    return (
+                      <div
+                        key={stu.id}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${
+                          isChecked
+                            ? "bg-sky-50 border-sky-300"
+                            : "bg-white border-slate-200"
+                        }`}
+                      >
+                        <label className="flex items-center gap-2 cursor-pointer min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleStudentCheck(stu.id)}
+                            className="rounded border-slate-300 text-[#0f4c81] w-4 h-4 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-[17px] leading-tight text-slate-900 truncate">
+                              {stu.lastName}, {stu.firstName}
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              P{stu.period}
+                              {stu.studentId ? ` • #${stu.studentId}` : ""}
+                              {stu.group ? ` • ${stu.group}` : ""}
+                            </div>
+                          </div>
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => setPreviewStudentId(stu.id)}
+                          className={`text-[11px] px-2 py-1 rounded font-semibold shrink-0 ${
+                            isPreviewed
+                              ? "bg-[#0f4c81] text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          {isPreviewed ? "Viewing" : "Preview"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Recent Saved Report Batch Links */}
+            {savedBatches.length > 0 && (
+              <div className="border-t border-slate-200 pt-3 space-y-2">
+                <div className="text-xs font-bold text-slate-700">
+                  Recent Saved Batch Report Links ({savedBatches.length})
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {savedBatches.slice(0, 8).map((b) => {
+                    const url = `${window.location.origin}${window.location.pathname}?report=${encodeURIComponent(
+                      `${workspace.id}:${b.id}`
+                    )}`;
+                    return (
+                      <div
+                        key={b.id}
+                        className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-800">
+                            {b.reportTitle}
+                          </span>{" "}
+                          <span className="text-slate-500">
+                            • {b.periodLabel} • {b.studentCount} student(s) •{" "}
+                            {b.generatedDate}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveInlineBatch(b)}
+                            className="text-sky-700 hover:underline font-bold"
+                          >
+                            Open / Print
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(url);
+                              alert("Copied report link!");
+                            }}
+                            className="text-slate-600 hover:underline font-semibold"
+                          >
+                            Copy Link
+                          </button>
+                          <a
+                            href={buildMailtoHref({
+                              url,
+                              title: b.reportTitle,
+                              studentCount: b.studentCount,
+                              periodLabel: b.periodLabel,
+                            })}
+                            className="text-emerald-700 hover:underline font-semibold"
+                          >
+                            Email
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              deleteReportBatch(workspace.id, b.id, demoMode)
+                            }
+                            className="text-red-600 hover:underline"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Single-Student Live Preview & Print */}
+          {previewSnapshot && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between no-print">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Individual Student Preview — {previewStudent.firstName}{" "}
+                  {previewStudent.lastName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                >
+                  Print This Student&apos;s Report
+                </button>
+              </div>
+              <StudentProgressCard
+                snapshot={previewSnapshot}
+                schoolName={workspace?.schoolName || "Menifee-Fit PE"}
+                workspaceName={workspace?.name || ""}
+                logoDataUrl={logoDataUrl}
+                themeColor={brandColor}
+                schoolYearLabel={activeYear.label}
+                reportTitle={buildReportTitle()}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. FITNESSGRAM MATRIX */}
+      {subTab === "matrix" && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 no-print">
             <select
               value={scoreMode}
               onChange={(e) => setScoreMode(e.target.value)}
@@ -397,117 +1207,122 @@ export default function ReportsView({
               <option value="latest">Show Latest Score</option>
               <option value="best">Show Personal Best</option>
             </select>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleExportMatrixCsv}
+                className="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-3 py-1.5 rounded-lg"
+              >
+                Export Matrix CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="text-xs bg-slate-900 hover:bg-slate-800 text-white font-semibold px-3 py-1.5 rounded-lg"
+              >
+                Print Matrix
+              </button>
+            </div>
+          </div>
 
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search student or ID..."
-              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs ml-auto"
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-sheet">
+            <BrandReportBanner
+              title={`FitnessGram Summary Matrix (${
+                scoreMode === "best" ? "Personal Best" : "Latest Scores"
+              })`}
+              subtitle={`${filteredStudents.length} student(s) • ${activities.length} total activities`}
             />
-          </div>
-        )}
-      </div>
 
-      {/* MATRIX VIEW */}
-      {subTab === "matrix" && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden print-sheet">
-          <div className="p-4 border-b border-slate-200">
-            <h3 className="text-sm font-bold text-slate-900">
-              {workspace?.schoolName || "Menifee-Fit"} • {activeYear.label} •{" "}
-              {periodFilter === "ALL" ? "All Periods" : `Period ${periodFilter}`}{" "}
-              ({scoreMode === "best" ? "Best Scores" : "Latest Scores"})
-            </h3>
-            <p className="text-xs text-slate-500">
-              {filteredStudents.length} student(s) • {activities.length} total activities in {activeYear.label}
-            </p>
-          </div>
-
-          {filteredStudents.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No students found for this filter.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
-                    {periodFilter === "ALL" && (
-                      <th className="py-2.5 px-3">Per</th>
-                    )}
-                    <th className="py-2.5 px-3">Student</th>
-                    <th className="py-2.5 px-3">ID</th>
-                    <th className="py-2.5 px-3">Gen</th>
-                    <th className="py-2.5 px-3">Gr</th>
-                    {exercises.map((ex) => (
-                      <th key={ex.id} className="py-2.5 px-3 whitespace-nowrap">
-                        {ex.name}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredStudents.map((stu) => {
-                    const stuScores = scoreMatrix[stu.id] || {};
-                    return (
-                      <tr key={stu.id} className="hover:bg-slate-50/70">
-                        {periodFilter === "ALL" && (
-                          <td className="py-2 px-3 font-semibold text-slate-500">
-                            P{stu.period}
-                          </td>
-                        )}
-                        <td className="py-2 px-3 font-bold text-slate-900 whitespace-nowrap">
-                          {stu.lastName}, {stu.firstName}
-                        </td>
-                        <td className="py-2 px-3 font-mono text-slate-500">
-                          {stu.studentId || "—"}
-                        </td>
-                        <td className="py-2 px-3 text-slate-600">
-                          {stu.gender ? stu.gender.charAt(0) : "—"}
-                        </td>
-                        <td className="py-2 px-3 text-slate-600">
-                          {stu.gradeLevel || "—"}
-                        </td>
-                        {exercises.map((ex) => {
-                          const r = stuScores[ex.id];
-                          const display = formatScoreValue(
-                            r,
-                            r?.activityType || ex.defaultType,
-                            ""
-                          );
-                          return (
-                            <td
-                              key={ex.id}
-                              className={`py-2 px-3 font-mono whitespace-nowrap ${
-                                r?.status === "recorded"
-                                  ? "font-bold text-slate-900"
-                                  : "text-slate-400"
-                              }`}
-                            >
-                              {display}
+            {filteredStudents.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No students found for this filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                      {periodFilter === "ALL" && (
+                        <th className="py-2.5 px-3">Per</th>
+                      )}
+                      <th className="py-2.5 px-3">Student</th>
+                      <th className="py-2.5 px-3">ID</th>
+                      <th className="py-2.5 px-3">Gen</th>
+                      <th className="py-2.5 px-3">Gr</th>
+                      {exercises.map((ex) => (
+                        <th
+                          key={ex.id}
+                          className="py-2.5 px-3 whitespace-nowrap"
+                        >
+                          {ex.name}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStudents.map((stu) => {
+                      const stuScores = scoreMatrix[stu.id] || {};
+                      return (
+                        <tr key={stu.id} className="hover:bg-slate-50/70">
+                          {periodFilter === "ALL" && (
+                            <td className="py-2 px-3 font-semibold text-slate-500">
+                              P{stu.period}
                             </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                          )}
+                          <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900 whitespace-nowrap">
+                            {stu.lastName}, {stu.firstName}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-500">
+                            {stu.studentId || "—"}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {stu.gender ? stu.gender.charAt(0) : "—"}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {stu.gradeLevel || "—"}
+                          </td>
+                          {exercises.map((ex) => {
+                            const r = stuScores[ex.id];
+                            const display = formatScoreValue(
+                              r,
+                              r?.activityType || ex.defaultType,
+                              ""
+                            );
+                            return (
+                              <td
+                                key={ex.id}
+                                className={`py-2 px-3 font-mono whitespace-nowrap ${
+                                  r?.status === "recorded"
+                                    ? "font-bold text-slate-900"
+                                    : "text-slate-400"
+                                }`}
+                              >
+                                {display}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* MULTI-YEAR STUDENT HISTORY VIEW */}
+      {/* 4. MULTI-YEAR STUDENT HISTORY */}
       {subTab === "studentHistory" && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-bold text-slate-900">
-                Historical FitnessGram Lookup Across All School Years ({schoolYears.length} year{schoolYears.length === 1 ? "" : "s"})
+                Historical FitnessGram Lookup Across All School Years (
+                {schoolYears.length} year{schoolYears.length === 1 ? "" : "s"})
               </h3>
               <p className="text-xs text-slate-500">
-                Search by Student ID, Student Name, Exercise, or School Year to track growth across years.
+                Search by Student ID, Student Name, Exercise, or School Year to track multi-year growth.
               </p>
             </div>
             <input
@@ -552,7 +1367,7 @@ export default function ReportsView({
                       <td className="py-2 px-3 text-slate-600">
                         P{row.period}
                       </td>
-                      <td className="py-2 px-3 font-semibold text-slate-900">
+                      <td className="py-2 px-3 font-semibold text-[17px] print:text-xs text-slate-900">
                         {row.lastName}, {row.firstName}
                       </td>
                       <td className="py-2 px-3 font-mono text-slate-500">

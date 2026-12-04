@@ -23,7 +23,7 @@ export default function ActivitiesHub({
   demoMode = false,
 }) {
   const [openActivityId, setOpenActivityId] = useState(null);
-  const [showBuilder, setShowBuilder] = useState(true);
+  const [showBuilder, setShowBuilder] = useState(false);
 
   const exercises = useMemo(
     () =>
@@ -625,7 +625,7 @@ export default function ActivitiesHub({
                                 : "bg-white border-slate-200 text-slate-800 hover:bg-sky-50"
                             }`}
                           >
-                            <div className="truncate">
+                            <div className="text-[17px] font-semibold leading-tight truncate">
                               {checked ? "✓ " : ""}
                               {stu.lastName}, {stu.firstName}
                             </div>
@@ -708,7 +708,7 @@ export default function ActivitiesHub({
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900">
+                      <span className="font-bold text-[17px] text-slate-900">
                         {act.title}
                       </span>
                       <span

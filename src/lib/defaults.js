@@ -1,3 +1,9 @@
+export const SUPER_ADMIN_EMAILS = ["ddprophoto@gmail.com"];
+
+export function isSuperAdminEmail(email) {
+  return SUPER_ADMIN_EMAILS.includes(String(email || "").trim().toLowerCase());
+}
+
 export const DEFAULT_EXERCISES = [
   {
     id: "curlups",
@@ -82,6 +88,38 @@ export function generateId(prefix = "id") {
   return `${prefix}-${Date.now().toString(36)}-${Math.random()
     .toString(36)
     .slice(2, 7)}`;
+}
+
+export function resizeLogoFileToDataUrl(file, maxSize = 280) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(new Error("Could not read selected image file."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image format."));
+      img.onload = () => {
+        const scale = Math.min(
+          1,
+          maxSize / Math.max(img.width || 1, img.height || 1)
+        );
+        const width = Math.max(1, Math.round((img.width || maxSize) * scale));
+        const height = Math.max(1, Math.round((img.height || maxSize) * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result || ""));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/png"));
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export const THEME_PRESETS = [

@@ -5,27 +5,62 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isWorkspaceTeacher(workspaceId) {
+    function isSuperAdmin() {
       return isSignedIn() &&
-        request.auth.uid in get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.teacherUids;
+        'email' in request.auth.token &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'ddprophoto@gmail.com';
+    }
+
+    function isNotSuspended(wsData) {
+      return !('suspendedUids' in wsData &&
+        wsData.suspendedUids is list &&
+        request.auth.uid in wsData.suspendedUids);
+    }
+
+    function isWorkspaceMemberData(wsData) {
+      return wsData != null &&
+        'teacherUids' in wsData &&
+        request.auth.uid in wsData.teacherUids &&
+        isNotSuspended(wsData);
+    }
+
+    function isWorkspaceTeacher(workspaceId) {
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        isWorkspaceMemberData(get(/databases/$(database)/documents/workspaces/$(workspaceId)).data)
+      );
+    }
+
+    // Global user directory so Super Admin can view, add, or disable users
+    match /users/{uid} {
+      allow read: if isSuperAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow create, update: if isSuperAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow delete: if isSuperAdmin();
     }
 
     match /workspaces/{workspaceId} {
-      // Teachers can read workspaces they belong to, or query by joinCode to join a co-teacher workspace
-      allow read: if isSignedIn();
+      allow read: if isSuperAdmin() || isSignedIn();
 
-      // Any signed-in teacher can create a new workspace where they are listed in teacherUids
-      allow create: if isSignedIn() &&
-        request.auth.uid in request.resource.data.teacherUids;
-
-      // Teachers on the workspace can update it; another signed-in teacher can add themselves when joining via joinCode
-      allow update: if isSignedIn() && (
-        request.auth.uid in resource.data.teacherUids ||
+      allow create: if isSuperAdmin() || (
+        isSignedIn() &&
+        'teacherUids' in request.resource.data &&
         request.auth.uid in request.resource.data.teacherUids
       );
 
-      allow delete: if isSignedIn() &&
-        request.auth.uid == resource.data.ownerUid;
+      allow update: if isSuperAdmin() || (
+        isSignedIn() && (
+          isWorkspaceMemberData(resource.data) ||
+          ('teacherUids' in request.resource.data &&
+            request.auth.uid in request.resource.data.teacherUids)
+        )
+      );
+
+      allow delete: if isSuperAdmin() || (
+        isSignedIn() &&
+        'ownerUid' in resource.data &&
+        request.auth.uid == resource.data.ownerUid
+      );
 
       match /schoolYears/{yearId} {
         allow read, write: if isWorkspaceTeacher(workspaceId);
@@ -37,6 +72,10 @@ service cloud.firestore {
         match /activities/{activityId} {
           allow read, write: if isWorkspaceTeacher(workspaceId);
         }
+      }
+
+      match /reportBatches/{batchId} {
+        allow read, write: if isWorkspaceTeacher(workspaceId);
       }
     }
   }

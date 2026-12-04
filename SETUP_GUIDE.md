@@ -33,9 +33,10 @@ npm run dev
    - Go to **Build → Firestore Database → Create database**.
    - Choose a nearby location (e.g., `us-west1` or `us-west2` for Southern California).
    - Start in **Production mode** (we will apply the exact security rules next).
-4. **Apply Firestore Security Rules:**
+4. **Apply Firestore Security Rules (Includes Super Admin Access):**
    - Open the **Rules** tab in Firestore Database.
    - Copy and paste the contents of `firestore.rules` from this project folder and click **Publish**.
+   - **Super Admin Account:** Sign in with **`ddprophoto@gmail.com`** (via Google or Email/Password). Both the app UI and `firestore.rules` automatically grant `ddprophoto@gmail.com` the **Super Admin** tab with full read/write support access to every teacher's workspace, rosters, activities, logos, and user accounts (add, pre-assign, suspend, remove, or disable users).
 5. **Register the Web App & Copy Your Keys:**
    - Click the **Gear icon → Project settings → General**.
    - Under **Your apps**, click the **Web (`</>`)** icon, name it `Menifee-Fit Web`, and click **Register app**.

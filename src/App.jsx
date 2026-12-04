@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -18,13 +20,20 @@ import {
   subscribeStudents,
   subscribeWorkspace,
   updateWorkspace,
+  upsertUserRecord,
 } from "./lib/dataStore";
-import { THEME_PRESETS } from "./lib/defaults";
+import {
+  THEME_PRESETS,
+  isSuperAdminEmail,
+  resizeLogoFileToDataUrl,
+} from "./lib/defaults";
 import OfflineSyncBadge from "./components/OfflineSyncBadge";
 import ActivitiesHub from "./components/ActivitiesHub";
 import PeriodRosterManager from "./components/PeriodRosterManager";
 import ExercisesAndYearsManager from "./components/ExercisesAndYearsManager";
 import ReportsView from "./components/ReportsView";
+import SuperAdminPanel from "./components/SuperAdminPanel";
+import BatchReportViewer from "./components/BatchReportViewer";
 
 const TEACHER_INVITE_CODE = (
   import.meta.env?.VITE_TEACHER_INVITE_CODE || ""
@@ -32,10 +41,24 @@ const TEACHER_INVITE_CODE = (
   .trim()
   .toUpperCase();
 
+function parseReportQueryParam() {
+  const raw = new URLSearchParams(window.location.search).get("report") || "";
+  const idx = raw.indexOf(":");
+  if (idx <= 0) return null;
+  const workspaceId = raw.slice(0, idx).trim();
+  const batchId = raw.slice(idx + 1).trim();
+  if (!workspaceId || !batchId) return null;
+  return { workspaceId, batchId };
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
   const [demoMode, setDemoMode] = useState(false);
+  const [accountBlockedError, setAccountBlockedError] = useState("");
+  const [reportLinkTarget, setReportLinkTarget] = useState(() =>
+    parseReportQueryParam()
+  );
 
   // Auth form state
   const [authMode, setAuthMode] = useState("signin");
@@ -47,6 +70,7 @@ export default function App() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Workspace, School Years, Students & Activities
+  const [ownWorkspaceId, setOwnWorkspaceId] = useState("");
   const [workspace, setWorkspace] = useState(null);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [schoolYears, setSchoolYears] = useState([]);
@@ -55,20 +79,42 @@ export default function App() {
   const [activities, setActivities] = useState([]);
 
   // Navigation & UI state
-  const [activeTab, setActiveTab] = useState("activities"); // activities | rosters | setup | reports
+  const [activeTab, setActiveTab] = useState("activities"); // activities | rosters | setup | reports | admin
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsNameDraft, setSettingsNameDraft] = useState("");
   const [settingsSchoolDraft, setSettingsSchoolDraft] = useState("");
   const [joinCodeInput, setJoinCodeInput] = useState("");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [settingsStatus, setSettingsStatus] = useState("");
 
-  // Listen to Firebase auth when configured
+  const isSuperAdmin = useMemo(() => {
+    if (demoMode) return true;
+    return isSuperAdminEmail(user?.email);
+  }, [user?.email, demoMode]);
+
+  const isSupportingOtherWorkspace = Boolean(
+    isSuperAdmin && workspace?.id && ownWorkspaceId && workspace.id !== ownWorkspaceId
+  );
+
+  // Listen to Firebase auth & handle Google redirect sign-in result when configured
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
       setAuthLoading(false);
       return;
     }
+
+    getRedirectResult(auth).catch((err) => {
+      if (err?.code && err.code !== "auth/popup-closed-by-user") {
+        setAuthError(
+          err.code === "auth/internal-error"
+            ? "Google Sign-In was blocked by your mobile browser's privacy settings. Try signing in with Email & Password below, or open in Safari."
+            : err.message
+        );
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthLoading(false);
@@ -80,8 +126,10 @@ export default function App() {
   useEffect(() => {
     let active = true;
     async function load() {
+      setAccountBlockedError("");
       if (!demoMode && !user) {
         setWorkspace(null);
+        setOwnWorkspaceId("");
         setSchoolYears([]);
         setStudents([]);
         setActivities([]);
@@ -89,10 +137,28 @@ export default function App() {
       }
       setWorkspaceLoading(true);
       try {
+        if (!demoMode && user) {
+          const { disabled } = await upsertUserRecord(user, false);
+          if (disabled) {
+            if (active) {
+              setAccountBlockedError(
+                "Your Menifee-Fit account has been disabled by the administrator (ddprophoto@gmail.com)."
+              );
+              setWorkspace(null);
+            }
+            return;
+          }
+        }
         const ws = await ensureTeacherWorkspace(user, demoMode);
-        if (active) setWorkspace(ws);
+        if (active) {
+          setWorkspace(ws);
+          setOwnWorkspaceId(ws?.id || "");
+        }
       } catch (err) {
         console.error("Failed loading workspace:", err);
+        if (active) {
+          setAccountBlockedError(err.message || "Could not load workspace.");
+        }
       } finally {
         if (active) setWorkspaceLoading(false);
       }
@@ -161,15 +227,59 @@ export default function App() {
   );
 
   const brandColor = workspace?.themeColor || "#0f4c81";
+  const activeLogoUrl = workspace?.logoDataUrl || "";
 
   // Auth handlers
   const handleGoogleSignIn = async () => {
     setAuthError("");
     setAuthMessage("");
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    // Firefox on iOS (FxiOS), iOS Chrome (CriOS), and iOS standalone PWAs block cross-origin auth popups
+    const ua = navigator.userAgent || "";
+    const isIosThirdPartyOrStandalone =
+      /FxiOS|CriOS|EdgiOS/i.test(ua) ||
+      Boolean(window.navigator?.standalone);
+
+    if (isIosThirdPartyOrStandalone) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (redirectErr) {
+        setAuthError(
+          redirectErr?.code === "auth/internal-error"
+            ? "Google Sign-In is blocked by this browser's tracking protection. Sign in with Email & Password below, or open in Safari."
+            : redirectErr.message
+        );
+        return;
+      }
+    }
+
     try {
-      const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
     } catch (err) {
+      const shouldFallbackToRedirect = [
+        "auth/internal-error",
+        "auth/popup-blocked",
+        "auth/operation-not-supported-in-this-environment",
+        "auth/web-storage-unsupported",
+        "auth/cancelled-popup-request",
+      ].includes(err?.code);
+
+      if (shouldFallbackToRedirect) {
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(
+            redirectErr?.code === "auth/internal-error"
+              ? "Google Sign-In was blocked by browser privacy settings. Use Email & Password below, or open in Safari."
+              : redirectErr.message
+          );
+          return;
+        }
+      }
       setAuthError(err.message);
     }
   };
@@ -224,6 +334,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setAccountBlockedError("");
     if (demoMode) {
       setDemoMode(false);
       setWorkspace(null);
@@ -254,6 +365,34 @@ export default function App() {
     setSettingsStatus("Workspace settings saved.");
   };
 
+  const handleLogoFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !workspace?.id) return;
+    if (!file.type.startsWith("image/")) {
+      alert("Please choose a valid image file (PNG, JPG, WebP, or SVG).");
+      return;
+    }
+    setUploadingLogo(true);
+    setSettingsStatus("");
+    try {
+      const dataUrl = await resizeLogoFileToDataUrl(file, 280);
+      await updateWorkspace(workspace.id, { logoDataUrl: dataUrl }, demoMode);
+      setSettingsStatus("Logo uploaded! It now appears in the top-left header and on all reports.");
+    } catch (err) {
+      alert("Could not upload logo: " + err.message);
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    if (!workspace?.id) return;
+    if (!confirm("Remove the uploaded logo?")) return;
+    await updateWorkspace(workspace.id, { logoDataUrl: "" }, demoMode);
+    setSettingsStatus("Logo removed.");
+  };
+
   const handleJoinCoTeacherWorkspace = async (e) => {
     e.preventDefault();
     setSettingsStatus("");
@@ -268,12 +407,38 @@ export default function App() {
     }
   };
 
+  const clearReportLinkParam = () => {
+    setReportLinkTarget(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("report");
+    window.history.replaceState({}, "", url.toString());
+  };
+
   // Loading Screen
   if (authLoading || workspaceLoading) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 px-6 py-5 text-sm font-semibold text-slate-700">
           Loading Menifee-Fit...
+        </div>
+      </div>
+    );
+  }
+
+  // Disabled / Suspended Account Screen
+  if (accountBlockedError && user) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-lg border border-red-200 p-6 space-y-4">
+          <h2 className="text-lg font-bold text-red-700">Access Restricted</h2>
+          <p className="text-xs text-slate-700">{accountBlockedError}</p>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold"
+          >
+            Sign Out
+          </button>
         </div>
       </div>
     );
@@ -303,6 +468,12 @@ export default function App() {
           </div>
 
           <div className="p-6 space-y-5">
+            {reportLinkTarget && (
+              <div className="text-xs bg-sky-50 border border-sky-200 text-sky-900 rounded-xl p-3">
+                Sign in with your teacher account (or Super Admin) to open the shared batch progress report link.
+              </div>
+            )}
+
             {!isFirebaseConfigured ? (
               <div className="space-y-4">
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
@@ -312,7 +483,7 @@ export default function App() {
                   <p className="text-xs text-amber-800 leading-relaxed">
                     Add your Firebase Web App keys to{" "}
                     <code className="bg-amber-100 px-1 rounded">.env.local</code>{" "}
-                    (see <code className="bg-amber-100 px-1 rounded">SETUP_GUIDE.md</code>) to enable Google / Email sign-in and cloud sync across devices.
+                    (see <code className="bg-amber-100 px-1 rounded">SETUP_GUIDE.md</code>) to enable Google / Email sign-in, Super Admin access, and cloud sync.
                   </p>
                 </div>
 
@@ -324,7 +495,7 @@ export default function App() {
                   Launch Local Offline Demo Mode
                 </button>
                 <p className="text-[11px] text-center text-slate-500">
-                  Demo mode saves all rosters, school years, and FitnessGram scores directly in your browser so you can test every feature right away.
+                  Demo mode includes Super Admin preview, logo upload, sample rosters, class summaries, and batch progress reports stored in your browser.
                 </p>
               </div>
             ) : (
@@ -445,102 +616,315 @@ export default function App() {
     );
   }
 
+  // If user opened a shareable Batch Report Link (?report=workspaceId:batchId)
+  if (reportLinkTarget) {
+    return (
+      <BatchReportViewer
+        workspaceId={reportLinkTarget.workspaceId}
+        batchId={reportLinkTarget.batchId}
+        onClose={clearReportLinkParam}
+        demoMode={demoMode}
+      />
+    );
+  }
+
+  const navTabs = [
+    { id: "activities", label: "Activities & Timer" },
+    { id: "rosters", label: "Rosters (Periods 1–6)" },
+    { id: "setup", label: "Exercises & School Years" },
+    { id: "reports", label: "Reports & Progress" },
+    ...(isSuperAdmin ? [{ id: "admin", label: "Super Admin" }] : []),
+  ];
+
+  const activeTabLabel =
+    navTabs.find((t) => t.id === activeTab)?.label || "Menifee-Fit";
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
-      {/* Top App Header */}
+      {/* Super Admin Support Banner when viewing another teacher's workspace */}
+      {isSupportingOtherWorkspace && (
+        <div className="bg-amber-400 text-slate-950 px-3 py-1.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2 no-print">
+          <span className="truncate">
+            Super Admin Support: &ldquo;{workspace?.name}&rdquo;
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("admin");
+              setMobileMenuOpen(false);
+            }}
+            className="bg-slate-950 text-white px-2.5 py-0.5 rounded-lg text-[11px] font-bold hover:bg-slate-800 shrink-0"
+          >
+            Switch / Admin
+          </button>
+        </div>
+      )}
+
+      {/* Top App Header: Compact Hamburger Bar on Phone/iPad (< xl), Full Bar on Desktop (xl+) */}
       <header
         className="text-white shadow-md no-print"
         style={{ backgroundColor: brandColor }}
       >
-        <div className="max-w-6xl mx-auto px-4 py-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl font-extrabold tracking-tight">
-                  Menifee-Fit
-                </h1>
+        <div className="max-w-7xl mx-auto px-3 py-1.5 xl:py-2.5">
+          {/* Mobile & iPad Compact Single-Row Bar (< xl) */}
+          <div className="flex xl:hidden items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              {activeLogoUrl && (
+                <img
+                  src={activeLogoUrl}
+                  alt={`${workspace?.schoolName || workspace?.name || "School"} logo`}
+                  className="w-7 h-7 rounded-lg object-contain bg-white p-0.5 border border-white/30 shrink-0"
+                />
+              )}
+              <span className="text-base font-extrabold tracking-tight shrink-0">
+                Menifee-Fit
+              </span>
+              <span className="text-[11px] font-semibold bg-white/15 px-2 py-0.5 rounded-full truncate">
+                {activeTabLabel}
+              </span>
+              <div className="hidden sm:block shrink-0">
                 <OfflineSyncBadge demoMode={demoMode} />
               </div>
-              <p className="text-xs text-white/80">
-                {workspace?.name || "PE Classes"}
-                {workspace?.schoolName ? ` • ${workspace.schoolName}` : ""}
-              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* School Year Quick Switcher */}
-              <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
-                <span className="text-[11px] font-semibold text-white/80">
-                  Year:
-                </span>
-                <select
-                  aria-label="Select School Year"
-                  value={activeYearId}
-                  onChange={(e) => setActiveYearId(e.target.value)}
-                  className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
-                >
-                  {schoolYears.map((yr) => (
-                    <option
-                      key={yr.id}
-                      value={yr.id}
-                      className="text-slate-900"
-                    >
-                      {yr.label}
-                      {yr.archived ? " (Historical)" : ""}
-                    </option>
-                  ))}
-                </select>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="sm:hidden">
+                <OfflineSyncBadge demoMode={demoMode} />
               </div>
-
               <button
                 type="button"
-                onClick={openSettings}
-                className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="p-2 rounded-lg bg-white/15 hover:bg-white/25 transition"
               >
-                Settings
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-black/20 hover:bg-black/30 transition"
-              >
-                {demoMode ? "Exit Demo" : "Sign Out"}
+                {mobileMenuOpen ? (
+                  <svg
+                    className="w-5 h-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                ) : (
+                  <svg
+                    className="w-5 h-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  >
+                    <line x1="4" y1="6" x2="20" y2="6" />
+                    <line x1="4" y1="12" x2="20" y2="12" />
+                    <line x1="4" y1="18" x2="20" y2="18" />
+                  </svg>
+                )}
               </button>
             </div>
           </div>
 
-          {/* Primary Navigation Tabs */}
-          <nav className="flex flex-wrap gap-1.5 pt-1">
-            {[
-              { id: "activities", label: "Activities & Timer" },
-              { id: "rosters", label: "Rosters (Periods 1–6)" },
-              { id: "setup", label: "Exercises & School Years" },
-              { id: "reports", label: "Reports & History" },
-            ].map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
+          {/* Mobile & iPad Collapsible Hamburger Dropdown (< xl) */}
+          {mobileMenuOpen && (
+            <div className="xl:hidden mt-2 pt-2.5 pb-1.5 border-t border-white/20 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
+                <div className="truncate">
+                  <span className="font-bold text-white">
+                    {workspace?.name || "PE Classes"}
+                  </span>
+                  {workspace?.schoolName ? ` • ${workspace.schoolName}` : ""}
+                </div>
+                {isSuperAdmin && (
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-slate-950">
+                    Super Admin
+                  </span>
+                )}
+              </div>
+
+              <nav className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {navTabs.map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`px-3 py-2 rounded-xl text-left text-xs font-bold transition ${
+                        isActive
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : tab.id === "admin"
+                          ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
+                          : "bg-white/10 text-white hover:bg-white/20"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/15">
+                <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[11px] font-semibold text-white/80">
+                    Year:
+                  </span>
+                  <select
+                    aria-label="Select School Year"
+                    value={activeYearId}
+                    onChange={(e) => {
+                      setActiveYearId(e.target.value);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
+                  >
+                    {schoolYears.map((yr) => (
+                      <option
+                        key={yr.id}
+                        value={yr.id}
+                        className="text-slate-900"
+                      >
+                        {yr.label}
+                        {yr.archived ? " (Historical)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
-                    isActive
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-white/85 hover:bg-white/15"
-                  }`}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openSettings();
+                  }}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
                 >
-                  {tab.label}
+                  Logo &amp; Settings
                 </button>
-              );
-            })}
-          </nav>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    handleSignOut();
+                  }}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-black/25 hover:bg-black/35 transition ml-auto"
+                >
+                  {demoMode ? "Exit Demo" : "Sign Out"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Full Desktop Header (xl+) */}
+          <div className="hidden xl:block space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Top-Left Branding with Uploaded Teacher Logo */}
+              <div className="flex items-center gap-3">
+                {activeLogoUrl && (
+                  <img
+                    src={activeLogoUrl}
+                    alt={`${workspace?.schoolName || workspace?.name || "School"} logo`}
+                    className="w-11 h-11 rounded-xl object-contain bg-white p-1 border border-white/30 shadow-sm shrink-0"
+                  />
+                )}
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-xl font-extrabold tracking-tight">
+                      Menifee-Fit
+                    </h1>
+                    <OfflineSyncBadge demoMode={demoMode} />
+                    {isSuperAdmin && (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-slate-950">
+                        Super Admin
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-white/80">
+                    {workspace?.name || "PE Classes"}
+                    {workspace?.schoolName ? ` • ${workspace.schoolName}` : ""}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* School Year Quick Switcher */}
+                <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[11px] font-semibold text-white/80">
+                    Year:
+                  </span>
+                  <select
+                    aria-label="Select School Year"
+                    value={activeYearId}
+                    onChange={(e) => setActiveYearId(e.target.value)}
+                    className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
+                  >
+                    {schoolYears.map((yr) => (
+                      <option
+                        key={yr.id}
+                        value={yr.id}
+                        className="text-slate-900"
+                      >
+                        {yr.label}
+                        {yr.archived ? " (Historical)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openSettings}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                >
+                  Logo &amp; Settings
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-black/20 hover:bg-black/30 transition"
+                >
+                  {demoMode ? "Exit Demo" : "Sign Out"}
+                </button>
+              </div>
+            </div>
+
+            {/* Primary Navigation Tabs */}
+            <nav className="flex flex-wrap gap-1.5 pt-1">
+              {navTabs.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-3.5 py-2 rounded-xl text-sm font-bold transition ${
+                      isActive
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : tab.id === "admin"
+                        ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
+                        : "text-white/85 hover:bg-white/15"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
         </div>
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-5">
-        {activeYear?.archived && (
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 py-3">
+        {activeYear?.archived && activeTab !== "admin" && (
           <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 no-print">
             <span>
               Viewing historical school year <strong>{activeYear.label}</strong>.
@@ -591,6 +975,7 @@ export default function App() {
 
         {activeTab === "reports" && (
           <ReportsView
+            user={user}
             workspace={workspace}
             schoolYears={schoolYears}
             activeYear={activeYear}
@@ -601,15 +986,28 @@ export default function App() {
             demoMode={demoMode}
           />
         )}
+
+        {activeTab === "admin" && isSuperAdmin && (
+          <SuperAdminPanel
+            currentUser={user}
+            activeWorkspaceId={workspace?.id}
+            onSelectWorkspace={(ws) => {
+              setWorkspace(ws);
+              setActiveYearId("");
+              setActiveTab("activities");
+            }}
+            demoMode={demoMode}
+          />
+        )}
       </main>
 
-      {/* Workspace Settings Modal */}
+      {/* Workspace Branding, Logo & Settings Modal */}
       {settingsOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 no-print">
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900">
-                PE Workspace Settings
+                Branding, Logo &amp; Settings
               </h2>
               <button
                 type="button"
@@ -618,6 +1016,54 @@ export default function App() {
               >
                 ✕
               </button>
+            </div>
+
+            {/* School / Department Logo Upload */}
+            <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-2.5">
+              <div className="text-xs font-bold text-slate-800">
+                School / PE Department Logo
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Displays in the top-left header and at the top of every Class Summary and Student Progress Report (works offline too).
+              </p>
+              <div className="flex items-center gap-3">
+                {activeLogoUrl ? (
+                  <img
+                    src={activeLogoUrl}
+                    alt="Uploaded logo"
+                    className="w-14 h-14 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 text-center p-1 shrink-0">
+                    No Logo
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold">
+                    {uploadingLogo
+                      ? "Uploading..."
+                      : activeLogoUrl
+                      ? "Replace Logo"
+                      : "Upload Logo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={handleLogoFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {activeLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLogo}
+                      className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white text-red-600 text-xs font-semibold hover:bg-red-50"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <form onSubmit={handleSaveSettings} className="space-y-3">
@@ -727,7 +1173,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (confirm("Reset local demo data back to sample students?")) {
+                    if (
+                      confirm("Reset local demo data back to sample students?")
+                    ) {
                       resetDemoState();
                       setSettingsStatus("Demo data reset.");
                     }
