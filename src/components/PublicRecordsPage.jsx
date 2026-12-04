@@ -294,15 +294,48 @@ export default function PublicRecordsPage({
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   School Access Code
                 </label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={codeInput}
-                  onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-                  placeholder="Enter code from your PE teacher"
-                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-mono font-bold uppercase tracking-widest text-center text-slate-900"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    value={codeInput}
+                    onFocus={(e) => e.target.select()}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text") || "";
+                      if (!pasted) return;
+                      e.preventDefault();
+                      const match = pasted.match(/access\s*code\s*:\s*([a-z0-9-]+)/i);
+                      const extracted = normalizeRecordsAccessCode(
+                        match ? match[1] : pasted
+                      );
+                      setCodeInput(extracted);
+                      setError("");
+                    }}
+                    onChange={(e) => {
+                      setCodeInput(normalizeRecordsAccessCode(e.target.value));
+                      if (error) setError("");
+                    }}
+                    placeholder="e.g., MVMSPE"
+                    className="w-full border border-slate-300 rounded-xl px-9 py-2.5 text-base font-mono font-bold uppercase tracking-widest text-center text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400"
+                  />
+                  {codeInput && (
+                    <button
+                      type="button"
+                      aria-label="Clear access code"
+                      onClick={() => {
+                        setCodeInput("");
+                        setError("");
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 text-xs font-bold flex items-center justify-center"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               </div>
 
               {error && (

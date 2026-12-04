@@ -537,6 +537,11 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
 
   const cleanEmail = String(user.email || "").trim().toLowerCase();
 
+  // Super Admin login is standalone and NOT tied to any school workspace
+  if (isSuperAdminEmail(cleanEmail)) {
+    return null;
+  }
+
   // 1. Check if user is already a member of a workspace
   const memberSnap = await getDocs(
     query(
@@ -548,7 +553,7 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     const d = memberSnap.docs[0];
     const data = d.data() || {};
     const suspended = Array.isArray(data.suspendedUids) ? data.suspendedUids : [];
-    if (suspended.includes(user.uid) && !isSuperAdminEmail(cleanEmail)) {
+    if (suspended.includes(user.uid)) {
       throw new Error(
         "Your access to this PE workspace has been suspended by the administrator."
       );
@@ -612,47 +617,8 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     }
   }
 
-  // 3. Invite-only protection: ONLY Super Admin can auto-open or initialize a School Account
-  if (!isSuperAdminEmail(cleanEmail)) {
-    return null;
-  }
-
-  // If Super Admin isn't explicitly listed on a school yet, open the first existing school if any
-  const anySchoolSnap = await getDocs(collection(db, "workspaces"));
-  if (!anySchoolSnap.empty) {
-    const d = anySchoolSnap.docs[0];
-    return { id: d.id, ...d.data() };
-  }
-
-  // Otherwise bootstrap the initial School Account for Super Admin
-  const displayName = user.displayName || cleanEmail.split("@")[0] || "Super Admin";
-  const newWorkspace = {
-    name: "Menifee Union School District",
-    schoolName: "Menifee Union School District",
-    ownerUid: user.uid,
-    teacherUids: [user.uid],
-    suspendedUids: [],
-    teacherEmails: cleanEmail ? { [user.uid]: cleanEmail } : {},
-    teacherNames: { [user.uid]: displayName },
-    pendingTeacherEmails: [],
-    joinCode: generateJoinCode(),
-    themeColor: "#0f4c81",
-    logoDataUrl: "",
-    exercises: DEFAULT_EXERCISES,
-    createdAt: serverTimestamp(),
-  };
-  const wsRef = await addDoc(collection(db, "workspaces"), newWorkspace);
-
-  const yearLabel = getSuggestedSchoolYearLabel();
-  await addDoc(collection(db, "workspaces", wsRef.id, "schoolYears"), {
-    label: yearLabel,
-    name: `${yearLabel} PE Classes`,
-    archived: false,
-    periods: createDefaultPeriods(),
-    createdAt: serverTimestamp(),
-  });
-
-  return { id: wsRef.id, ...newWorkspace };
+  // 3. Invite-only protection: unassigned teachers cannot auto-create a School Account
+  return null;
 }
 
 export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {

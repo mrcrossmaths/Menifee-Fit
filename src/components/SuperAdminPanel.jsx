@@ -46,6 +46,7 @@ export default function SuperAdminPanel({
   currentUser,
   activeWorkspaceId,
   onSelectWorkspace,
+  onExitWorkspace,
   demoMode = false,
 }) {
   const [workspaces, setWorkspaces] = useState([]);
@@ -768,10 +769,9 @@ export default function SuperAdminPanel({
                           <button
                             type="button"
                             onClick={() => {
-                              const text = `View ${ws.name}'s PE Records at ${window.location.origin}/records using School Access Code: ${code}`;
-                              navigator.clipboard.writeText(text);
+                              navigator.clipboard.writeText(code);
                               setStatusMsg(
-                                `Copied student records code & link for "${ws.name}" (${code}).`
+                                `Copied School Access Code for "${ws.name}": ${code}`
                               );
                             }}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
@@ -786,8 +786,17 @@ export default function SuperAdminPanel({
                       onClick={() => onSelectWorkspace(ws)}
                       className="px-3.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
                     >
-                      {isOpen ? "Go to Workspace" : "Open & Support Workspace"}
+                      {isOpen ? "Go to School" : "Open & Support School"}
                     </button>
+                    {isOpen && onExitWorkspace && (
+                      <button
+                        type="button"
+                        onClick={onExitWorkspace}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold"
+                      >
+                        Close School
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -796,6 +805,7 @@ export default function SuperAdminPanel({
                             `Delete school "${ws.name}"? This removes the school entry from the database.`
                           )
                         ) {
+                          if (isOpen && onExitWorkspace) onExitWorkspace();
                           adminDeleteWorkspace(ws.id, demoMode);
                         }
                       }}
@@ -846,7 +856,27 @@ export default function SuperAdminPanel({
                               </span>
                             )}
                           </div>
-                          {!isSelfAdmin && (
+                          {isSelfAdmin ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    `Unlink Super Admin (${emailLabel}) from "${ws.name}"? You can still open and support any school from the Super Admin console.`
+                                  )
+                                ) {
+                                  adminRemoveTeacherFromWorkspace(
+                                    ws.id,
+                                    { uid },
+                                    demoMode
+                                  );
+                                }
+                              }}
+                              className="text-xs font-semibold text-slate-600 hover:text-red-600 hover:underline"
+                            >
+                              Unlink Admin from School
+                            </button>
+                          ) : (
                             <div className="flex flex-wrap items-center gap-2">
                               {workspaces.length > 1 && (
                                 <select
@@ -1104,44 +1134,50 @@ export default function SuperAdminPanel({
                         {u.displayName || "—"}
                       </td>
                       <td className="py-2.5 px-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            aria-label={`Assign school for ${u.email}`}
-                            value={selectedDraft}
-                            onChange={(e) =>
-                              setUserSchoolDrafts((prev) => ({
-                                ...prev,
-                                [u.uid]: e.target.value,
-                              }))
-                            }
-                            className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white font-medium max-w-[200px]"
-                          >
-                            <option value="">Unassigned</option>
-                            {workspaces.map((ws) => (
-                              <option key={ws.id} value={ws.id}>
-                                {ws.name}
-                              </option>
-                            ))}
-                          </select>
-                          {hasSchoolChange && (
-                            <button
-                              type="button"
-                              disabled={movingKey === u.uid}
-                              onClick={() =>
-                                handleMoveTeacher({
-                                  uid: u.uid,
-                                  email: u.email,
-                                  displayName: u.displayName,
-                                  fromWorkspaceIds: memberOf.map((w) => w.id),
-                                  toWorkspaceId: selectedDraft,
-                                })
+                        {isAdmin && memberOf.length === 0 ? (
+                          <span className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                            Standalone Super Admin (Not tied to a school)
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              aria-label={`Assign school for ${u.email}`}
+                              value={selectedDraft}
+                              onChange={(e) =>
+                                setUserSchoolDrafts((prev) => ({
+                                  ...prev,
+                                  [u.uid]: e.target.value,
+                                }))
                               }
-                              className="px-2.5 py-1 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-[11px] font-bold"
+                              className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white font-medium max-w-[200px]"
                             >
-                              {movingKey === u.uid ? "Moving..." : "Move"}
-                            </button>
-                          )}
-                        </div>
+                              <option value="">Unassigned</option>
+                              {workspaces.map((ws) => (
+                                <option key={ws.id} value={ws.id}>
+                                  {ws.name}
+                                </option>
+                              ))}
+                            </select>
+                            {hasSchoolChange && (
+                              <button
+                                type="button"
+                                disabled={movingKey === u.uid}
+                                onClick={() =>
+                                  handleMoveTeacher({
+                                    uid: u.uid,
+                                    email: u.email,
+                                    displayName: u.displayName,
+                                    fromWorkspaceIds: memberOf.map((w) => w.id),
+                                    toWorkspaceId: selectedDraft,
+                                  })
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-[11px] font-bold"
+                              >
+                                {movingKey === u.uid ? "Moving..." : "Move"}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-4">
                         <span

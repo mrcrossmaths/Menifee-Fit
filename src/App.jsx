@@ -102,6 +102,16 @@ function parsePublicRecordsRoute() {
   return null;
 }
 
+function parseAdminLoginRoute() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname || "/";
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.has("admin");
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
@@ -112,6 +122,9 @@ export default function App() {
   );
   const [publicRecordsTarget, setPublicRecordsTarget] = useState(() =>
     parsePublicRecordsRoute()
+  );
+  const [adminLoginView, setAdminLoginView] = useState(() =>
+    parseAdminLoginRoute()
   );
 
   // Auth & Account Request form state
@@ -169,7 +182,9 @@ export default function App() {
   }, [user?.email, demoMode]);
 
   const isSupportingOtherWorkspace = Boolean(
-    isSuperAdmin && workspace?.id && ownWorkspaceId && workspace.id !== ownWorkspaceId
+    isSuperAdmin &&
+      workspace?.id &&
+      (!demoMode || (ownWorkspaceId && workspace.id !== ownWorkspaceId))
   );
 
   // Listen to Firebase auth & reliably await Google redirect sign-in result
@@ -272,6 +287,19 @@ export default function App() {
       setWorkspaceLoading(true);
       try {
         if (!demoMode && user) {
+          // If someone signed into the separate Super Admin Login page with a non-admin email, reject cleanly
+          if (adminLoginView && !isSuperAdminEmail(user.email)) {
+            if (auth) await signOut(auth);
+            if (active) {
+              setAuthError(
+                `${user.email} is not a Super Admin account. Use the Teacher Sign-In page instead.`
+              );
+              setWorkspace(null);
+              setOwnWorkspaceId("");
+            }
+            return;
+          }
+
           const { disabled } = await upsertUserRecord(user, false);
           if (disabled) {
             if (active) {
@@ -282,11 +310,26 @@ export default function App() {
             }
             return;
           }
+
+          // Super Admin signs directly into the standalone Admin Console without being tied to any school
+          if (isSuperAdminEmail(user.email)) {
+            if (active) {
+              setWorkspace(null);
+              setOwnWorkspaceId("");
+              setActiveYearId("");
+              setSchoolYears([]);
+              setStudents([]);
+              setActivities([]);
+              setActiveTab("admin");
+            }
+            return;
+          }
         }
         const ws = await ensureTeacherWorkspace(user, demoMode);
         if (active) {
           setWorkspace(ws);
           setOwnWorkspaceId(ws?.id || "");
+          setActiveTab("activities");
         }
       } catch (err) {
         console.error("Failed loading workspace:", err);
@@ -301,7 +344,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [user, demoMode, workspaceReloadKey]);
+  }, [user, demoMode, workspaceReloadKey, adminLoginView]);
 
   // Subscribe to workspace doc updates
   useEffect(() => {
@@ -330,10 +373,11 @@ export default function App() {
     );
   }, [workspace?.id, demoMode]);
 
-  // Keep publicRecordsTarget in sync with browser back/forward navigation
+  // Keep publicRecordsTarget and adminLoginView in sync with browser back/forward navigation
   useEffect(() => {
     const onPopState = () => {
       setPublicRecordsTarget(parsePublicRecordsRoute());
+      setAdminLoginView(parseAdminLoginRoute());
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -592,15 +636,46 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    const wasSuperAdmin = isSuperAdmin && !demoMode;
     setAccountBlockedError("");
     setGateReqSubmitted(false);
     setGateError("");
+    setAuthError("");
+    setWorkspace(null);
+    setOwnWorkspaceId("");
+    setActiveYearId("");
     if (demoMode) {
       setDemoMode(false);
-      setWorkspace(null);
       return;
     }
+    if (wasSuperAdmin) {
+      window.history.replaceState({}, "", "/admin");
+      setAdminLoginView(true);
+    }
     if (auth) await signOut(auth);
+  };
+
+  const openAdminLoginScreen = () => {
+    setAuthError("");
+    setShowRequestForm(false);
+    window.history.pushState({}, "", "/admin");
+    setAdminLoginView(true);
+  };
+
+  const openTeacherLoginScreen = () => {
+    setAuthError("");
+    window.history.pushState({}, "", "/");
+    setAdminLoginView(false);
+  };
+
+  const exitAdminSchoolSupport = () => {
+    setWorkspace(null);
+    setActiveYearId("");
+    setSchoolYears([]);
+    setStudents([]);
+    setActivities([]);
+    setActiveTab("admin");
+    setMobileMenuOpen(false);
   };
 
   const openSettings = () => {
@@ -1014,6 +1089,90 @@ export default function App() {
 
   // Unauthenticated / Setup Landing Screen
   if (!user && !demoMode) {
+    // Separate Standalone Super Admin Login Screen (/admin)
+    if (adminLoginView && isFirebaseConfigured) {
+      return (
+        <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl border border-slate-800 overflow-hidden">
+            <div className="p-6 text-white bg-slate-900 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Standalone Administrator Portal
+                </span>
+                <OfflineSyncBadge demoMode={false} />
+              </div>
+              <h1 className="text-2xl font-extrabold tracking-tight">
+                Super Admin Login
+              </h1>
+              <p className="text-xs text-slate-300">
+                Manage school accounts, approve teacher requests, and support schools—separate from any individual school account.
+              </p>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Sign in with your authorized <strong>Super Admin Google Account</strong>. You will go straight to the Super Admin Console without being tied to a school.
+              </p>
+
+              <button
+                type="button"
+                disabled={authSubmitting}
+                onClick={handleGoogleSignIn}
+                className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-sm shadow-xs transition flex items-center justify-center gap-2.5"
+              >
+                <svg className="w-5 h-5 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                  />
+                </svg>
+                <span>
+                  {authSubmitting
+                    ? "Signing in..."
+                    : "Sign in as Super Admin"}
+                </span>
+              </button>
+
+              {authError && (
+                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
+                  {authError}
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={openTeacherLoginScreen}
+                  className="text-slate-600 hover:text-slate-900 font-semibold"
+                >
+                  ← Teacher Sign-In
+                </button>
+                <button
+                  type="button"
+                  onClick={openPublicRecordsPage}
+                  className="text-amber-800 hover:underline font-semibold"
+                >
+                  🏆 Student Records
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
@@ -1247,8 +1406,8 @@ export default function App() {
               </>
             )}
 
-            {/* Public Student Records Link */}
-            <div className="pt-3 border-t border-slate-200">
+            {/* Public Student Records Link & Separate Super Admin Login */}
+            <div className="pt-3 border-t border-slate-200 space-y-2.5">
               <button
                 type="button"
                 onClick={openPublicRecordsPage}
@@ -1257,6 +1416,18 @@ export default function App() {
                 <span>🏆</span>
                 <span>Student PE Records (Enter School Access Code)</span>
               </button>
+
+              {isFirebaseConfigured && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={openAdminLoginScreen}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 hover:underline"
+                  >
+                    Super Admin Login →
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1394,42 +1565,60 @@ export default function App() {
     );
   }
 
-  const navTabs = [
-    { id: "activities", label: "Activities & Timer" },
-    { id: "rosters", label: "Rosters (Periods 1–6)" },
-    { id: "setup", label: "Exercises & School Years" },
-    { id: "reports", label: "Reports & Progress" },
-    ...(isSuperAdmin ? [{ id: "admin", label: "Super Admin" }] : []),
-  ];
+  const isStandaloneAdminMode = Boolean(isSuperAdmin && !workspace?.id);
+  const headerBgColor = isStandaloneAdminMode ? "#0f172a" : brandColor;
+
+  const navTabs = isStandaloneAdminMode
+    ? [{ id: "admin", label: "Super Admin Console" }]
+    : [
+        { id: "activities", label: "Activities & Timer" },
+        { id: "rosters", label: "Rosters (Periods 1–6)" },
+        { id: "setup", label: "Exercises & School Years" },
+        { id: "reports", label: "Reports & Progress" },
+        ...(isSuperAdmin ? [{ id: "admin", label: "Super Admin" }] : []),
+      ];
+
+  const effectiveTab = isStandaloneAdminMode ? "admin" : activeTab;
 
   const activeTabLabel =
-    navTabs.find((t) => t.id === activeTab)?.label || "Menifee-Fit";
+    navTabs.find((t) => t.id === effectiveTab)?.label || "Menifee-Fit";
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
-      {/* Super Admin Support Banner when viewing another teacher's workspace */}
+      {/* Super Admin Support Banner when intentionally supporting a school workspace */}
       {isSupportingOtherWorkspace && (
         <div className="bg-amber-400 text-slate-950 px-3 py-1.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2 no-print">
           <span className="truncate">
-            Super Admin Support: &ldquo;{workspace?.name}&rdquo;
+            Super Admin Support Mode: &ldquo;{workspace?.name}&rdquo;
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab("admin");
-              setMobileMenuOpen(false);
-            }}
-            className="bg-slate-950 text-white px-2.5 py-0.5 rounded-lg text-[11px] font-bold hover:bg-slate-800 shrink-0"
-          >
-            Switch / Admin
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {effectiveTab !== "admin" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("admin");
+                  setMobileMenuOpen(false);
+                }}
+                className="bg-slate-950 text-white px-2.5 py-0.5 rounded-lg text-[11px] font-bold hover:bg-slate-800"
+              >
+                Admin Console
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={exitAdminSchoolSupport}
+              className="bg-white/80 hover:bg-white text-slate-950 px-2.5 py-0.5 rounded-lg text-[11px] font-bold"
+            >
+              Exit School
+            </button>
+          </div>
         </div>
       )}
 
       {/* Top App Header: Compact Hamburger Bar on Phone/iPad (< xl), Full Bar on Desktop (xl+) */}
       <header
         className="text-white shadow-md no-print"
-        style={{ backgroundColor: brandColor }}
+        style={{ backgroundColor: headerBgColor }}
       >
         <div className="max-w-7xl mx-auto px-3 py-1.5 xl:py-2.5">
           {/* Mobile & iPad Compact Single-Row Bar (< xl) */}
@@ -1500,9 +1689,17 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/85">
                 <div className="truncate">
                   <span className="font-bold text-white">
-                    {workspace?.name || "PE Classes"}
+                    {isStandaloneAdminMode
+                      ? "Standalone Super Admin Console"
+                      : workspace?.name || "PE Classes"}
                   </span>
-                  {workspace?.schoolName ? ` • ${workspace.schoolName}` : ""}
+                  {isStandaloneAdminMode
+                    ? user?.email
+                      ? ` • ${user.email}`
+                      : ""
+                    : workspace?.schoolName
+                    ? ` • ${workspace.schoolName}`
+                    : ""}
                 </div>
                 {isSuperAdmin && (
                   <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-slate-950">
@@ -1511,68 +1708,74 @@ export default function App() {
                 )}
               </div>
 
-              <nav className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {navTabs.map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(tab.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`px-3 py-2 rounded-xl text-left text-xs font-bold transition ${
-                        isActive
-                          ? "bg-white text-slate-900 shadow-xs"
-                          : tab.id === "admin"
-                          ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
-                          : "bg-white/10 text-white hover:bg-white/20"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </nav>
+              {!isStandaloneAdminMode && (
+                <nav className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {navTabs.map((tab) => {
+                    const isActive = effectiveTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(tab.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`px-3 py-2 rounded-xl text-left text-xs font-bold transition ${
+                          isActive
+                            ? "bg-white text-slate-900 shadow-xs"
+                            : tab.id === "admin"
+                            ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
+                            : "bg-white/10 text-white hover:bg-white/20"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </nav>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-white/15">
-                <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
-                  <span className="text-[11px] font-semibold text-white/80">
-                    Year:
-                  </span>
-                  <select
-                    aria-label="Select School Year"
-                    value={activeYearId}
-                    onChange={(e) => {
-                      setActiveYearId(e.target.value);
-                      setMobileMenuOpen(false);
-                    }}
-                    className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
-                  >
-                    {schoolYears.map((yr) => (
-                      <option
-                        key={yr.id}
-                        value={yr.id}
-                        className="text-slate-900"
+                {!isStandaloneAdminMode && (
+                  <>
+                    <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-white/80">
+                        Year:
+                      </span>
+                      <select
+                        aria-label="Select School Year"
+                        value={activeYearId}
+                        onChange={(e) => {
+                          setActiveYearId(e.target.value);
+                          setMobileMenuOpen(false);
+                        }}
+                        className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
                       >
-                        {yr.label}
-                        {yr.archived ? " (Historical)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                        {schoolYears.map((yr) => (
+                          <option
+                            key={yr.id}
+                            value={yr.id}
+                            className="text-slate-900"
+                          >
+                            {yr.label}
+                            {yr.archived ? " (Historical)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    openSettings();
-                  }}
-                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
-                >
-                  Logo &amp; Settings
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        openSettings();
+                      }}
+                      className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                    >
+                      Logo &amp; Settings
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -1613,44 +1816,51 @@ export default function App() {
                     )}
                   </div>
                   <p className="text-xs text-white/80">
-                    {workspace?.name || "PE Classes"}
-                    {workspace?.schoolName ? ` • ${workspace.schoolName}` : ""}
+                    {isStandaloneAdminMode
+                      ? `Standalone Admin Console${user?.email ? ` • ${user.email}` : ""}`
+                      : `${workspace?.name || "PE Classes"}${
+                          workspace?.schoolName ? ` • ${workspace.schoolName}` : ""
+                        }`}
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* School Year Quick Switcher */}
-                <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
-                  <span className="text-[11px] font-semibold text-white/80">
-                    Year:
-                  </span>
-                  <select
-                    aria-label="Select School Year"
-                    value={activeYearId}
-                    onChange={(e) => setActiveYearId(e.target.value)}
-                    className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
-                  >
-                    {schoolYears.map((yr) => (
-                      <option
-                        key={yr.id}
-                        value={yr.id}
-                        className="text-slate-900"
+                {!isStandaloneAdminMode && (
+                  <>
+                    {/* School Year Quick Switcher */}
+                    <div className="flex items-center gap-1.5 bg-white/15 rounded-xl px-2.5 py-1.5">
+                      <span className="text-[11px] font-semibold text-white/80">
+                        Year:
+                      </span>
+                      <select
+                        aria-label="Select School Year"
+                        value={activeYearId}
+                        onChange={(e) => setActiveYearId(e.target.value)}
+                        className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
                       >
-                        {yr.label}
-                        {yr.archived ? " (Historical)" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                        {schoolYears.map((yr) => (
+                          <option
+                            key={yr.id}
+                            value={yr.id}
+                            className="text-slate-900"
+                          >
+                            {yr.label}
+                            {yr.archived ? " (Historical)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={openSettings}
-                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
-                >
-                  Logo &amp; Settings
-                </button>
+                    <button
+                      type="button"
+                      onClick={openSettings}
+                      className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 transition"
+                    >
+                      Logo &amp; Settings
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -1662,35 +1872,37 @@ export default function App() {
               </div>
             </div>
 
-            {/* Primary Navigation Tabs */}
-            <nav className="flex flex-wrap gap-1.5 pt-1">
-              {navTabs.map((tab) => {
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`px-3.5 py-2 rounded-xl text-sm font-bold transition ${
-                      isActive
-                        ? "bg-white text-slate-900 shadow-xs"
-                        : tab.id === "admin"
-                        ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
-                        : "text-white/85 hover:bg-white/15"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </nav>
+            {/* Primary Navigation Tabs (only when viewing a school workspace) */}
+            {!isStandaloneAdminMode && (
+              <nav className="flex flex-wrap gap-1.5 pt-1">
+                {navTabs.map((tab) => {
+                  const isActive = effectiveTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`px-3.5 py-2 rounded-xl text-sm font-bold transition ${
+                        isActive
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : tab.id === "admin"
+                          ? "bg-amber-300/20 text-amber-200 hover:bg-amber-300/30"
+                          : "text-white/85 hover:bg-white/15"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 py-3">
-        {activeYear?.archived && activeTab !== "admin" && (
+        {activeYear?.archived && effectiveTab !== "admin" && !isStandaloneAdminMode && (
           <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 no-print">
             <span>
               Viewing historical school year <strong>{activeYear.label}</strong>.
@@ -1705,7 +1917,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === "activities" && (
+        {!isStandaloneAdminMode && effectiveTab === "activities" && (
           <ActivitiesHub
             workspace={workspace}
             activeYear={activeYear}
@@ -1720,7 +1932,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "rosters" && (
+        {!isStandaloneAdminMode && effectiveTab === "rosters" && (
           <PeriodRosterManager
             workspace={workspace}
             workspaceId={workspace?.id}
@@ -1734,7 +1946,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "setup" && (
+        {!isStandaloneAdminMode && effectiveTab === "setup" && (
           <ExercisesAndYearsManager
             workspace={workspace}
             schoolYears={schoolYears}
@@ -1744,7 +1956,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "reports" && (
+        {!isStandaloneAdminMode && effectiveTab === "reports" && (
           <ReportsView
             user={user}
             workspace={workspace}
@@ -1765,7 +1977,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === "admin" && isSuperAdmin && (
+        {effectiveTab === "admin" && isSuperAdmin && (
           <SuperAdminPanel
             currentUser={user}
             activeWorkspaceId={workspace?.id}
@@ -1774,6 +1986,7 @@ export default function App() {
               setActiveYearId("");
               setActiveTab("activities");
             }}
+            onExitWorkspace={exitAdminSchoolSupport}
             demoMode={demoMode}
           />
         )}
@@ -1977,14 +2190,27 @@ export default function App() {
                       <div className="flex items-center gap-1.5">
                         <input
                           type="text"
+                          autoComplete="off"
+                          autoCapitalize="characters"
+                          spellCheck={false}
                           value={settingsRecordsCodeDraft}
+                          onFocus={(e) => e.target.select()}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData?.getData("text") || "";
+                            if (!pasted) return;
+                            e.preventDefault();
+                            const match = pasted.match(/access\s*code\s*:\s*([a-z0-9-]+)/i);
+                            setSettingsRecordsCodeDraft(
+                              normalizeRecordsAccessCode(match ? match[1] : pasted)
+                            );
+                          }}
                           onChange={(e) =>
                             setSettingsRecordsCodeDraft(
-                              e.target.value.toUpperCase()
+                              normalizeRecordsAccessCode(e.target.value)
                             )
                           }
                           placeholder="e.g., MVMSPE"
-                          className="flex-1 min-w-0 border border-slate-300 rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono font-bold uppercase tracking-wider text-slate-900"
+                          className="flex-1 min-w-0 border border-slate-300 rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono font-bold uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400"
                         />
                         <button
                           type="submit"
@@ -1996,7 +2222,7 @@ export default function App() {
                       </div>
                     </form>
 
-                    <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="text-[11px] text-amber-950">
                         <div>
                           URL: <span className="font-mono font-bold">/records</span>
@@ -2008,21 +2234,32 @@ export default function App() {
                           </span>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const text = `View ${
-                            workspace.name || "our school"
-                          }'s PE Records at ${publicRecordsPageUrl} using School Access Code: ${publicRecordsCode}`;
-                          navigator.clipboard.writeText(text);
-                          setSettingsStatus(
-                            "Copied student records link & School Access Code!"
-                          );
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-bold hover:bg-amber-100 shrink-0"
-                      >
-                        Copy Code &amp; Link
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(publicRecordsCode);
+                            setSettingsStatus(
+                              `Copied School Access Code: ${publicRecordsCode}`
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-bold hover:bg-amber-100"
+                        >
+                          Copy Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(publicRecordsPageUrl);
+                            setSettingsStatus(
+                              `Copied student records URL: ${publicRecordsPageUrl}`
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                        >
+                          Copy Link
+                        </button>
+                      </div>
                     </div>
 
                     <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none pt-0.5">

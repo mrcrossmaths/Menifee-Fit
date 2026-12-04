@@ -884,16 +884,24 @@ export default function ReportsView({
                 <button
                   type="button"
                   onClick={() => {
-                    const text = `View ${
-                      workspace?.name || "our school"
-                    }'s PE Records at ${publicRecordsPageUrl} using School Access Code: ${publicRecordsCode}`;
-                    navigator.clipboard.writeText(text);
-                    setCopiedPublicLink(true);
+                    navigator.clipboard.writeText(publicRecordsCode);
+                    setCopiedPublicLink("code");
                     setTimeout(() => setCopiedPublicLink(false), 2000);
                   }}
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
                 >
-                  {copiedPublicLink ? "Copied!" : "Copy Code & Link"}
+                  {copiedPublicLink === "code" ? "Copied Code!" : "Copy Code"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(publicRecordsPageUrl);
+                    setCopiedPublicLink("link");
+                    setTimeout(() => setCopiedPublicLink(false), 2000);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  {copiedPublicLink === "link" ? "Copied Link!" : "Copy Link"}
                 </button>
                 {onOpenPublicRecords && (
                   <button
