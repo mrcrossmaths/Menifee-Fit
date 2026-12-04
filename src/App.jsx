@@ -98,6 +98,8 @@ export default function App() {
     isSuperAdmin && workspace?.id && ownWorkspaceId && workspace.id !== ownWorkspaceId
   );
 
+const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
+
   // Listen to Firebase auth & handle Google redirect sign-in result when configured
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
@@ -105,15 +107,20 @@ export default function App() {
       return;
     }
 
-    getRedirectResult(auth).catch((err) => {
-      if (err?.code && err.code !== "auth/popup-closed-by-user") {
-        setAuthError(
-          err.code === "auth/internal-error"
-            ? "Google Sign-In was blocked by your mobile browser's privacy settings. Try signing in with Email & Password below, or open in Safari."
-            : err.message
-        );
-      }
-    });
+    const hadPendingRedirect =
+      sessionStorage.getItem(REDIRECT_PENDING_KEY) === "1";
+    if (hadPendingRedirect) {
+      sessionStorage.removeItem(REDIRECT_PENDING_KEY);
+      getRedirectResult(auth).catch((err) => {
+        if (err?.code && err.code !== "auth/popup-closed-by-user") {
+          setAuthError(
+            err.code === "auth/internal-error"
+              ? "Firefox on iPhone is blocking Google Sign-In via Enhanced Tracking Protection (shield icon in the address bar). Turn off Tracking Protection for this site, open in Safari, or sign in with Email & Password below."
+              : err.message
+          );
+        }
+      });
+    }
 
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
@@ -244,12 +251,14 @@ export default function App() {
 
     if (isIosThirdPartyOrStandalone) {
       try {
+        sessionStorage.setItem(REDIRECT_PENDING_KEY, "1");
         await signInWithRedirect(auth, provider);
         return;
       } catch (redirectErr) {
+        sessionStorage.removeItem(REDIRECT_PENDING_KEY);
         setAuthError(
           redirectErr?.code === "auth/internal-error"
-            ? "Google Sign-In is blocked by this browser's tracking protection. Sign in with Email & Password below, or open in Safari."
+            ? "Firefox on iPhone is blocking Google Sign-In via Enhanced Tracking Protection (tap the shield icon in the address bar to allow this site), or open in Safari / sign in with Email & Password below."
             : redirectErr.message
         );
         return;
@@ -269,12 +278,14 @@ export default function App() {
 
       if (shouldFallbackToRedirect) {
         try {
+          sessionStorage.setItem(REDIRECT_PENDING_KEY, "1");
           await signInWithRedirect(auth, provider);
           return;
         } catch (redirectErr) {
+          sessionStorage.removeItem(REDIRECT_PENDING_KEY);
           setAuthError(
             redirectErr?.code === "auth/internal-error"
-              ? "Google Sign-In was blocked by browser privacy settings. Use Email & Password below, or open in Safari."
+              ? "Google Sign-In was blocked by browser tracking protection (tap the shield icon in Firefox), or use Safari / Email & Password below."
               : redirectErr.message
           );
           return;

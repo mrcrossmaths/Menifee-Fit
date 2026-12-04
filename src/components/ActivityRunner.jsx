@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { saveActivityResults } from "../lib/dataStore";
 import {
   formatDuration,
+  normalizeGender,
   parseTimeInputToMs,
 } from "../lib/formatters";
 
@@ -590,6 +591,13 @@ export default function ActivityRunner({
                   const isAbsent = res?.status === "absent";
                   const isExempt = res?.status === "exempt";
                   const isFinished = res?.timeMs > 0;
+                  const normalizedGender = normalizeGender(stu.gender);
+                  const genderCardClass =
+                    normalizedGender === "Male"
+                      ? "bg-sky-100 hover:bg-sky-200 border-sky-500 text-slate-900"
+                      : normalizedGender === "Female"
+                      ? "bg-rose-100 hover:bg-rose-200 border-rose-500 text-slate-900"
+                      : "bg-slate-50 hover:bg-slate-100 border-slate-400 text-slate-900";
 
                   return (
                     <div
@@ -603,12 +611,12 @@ export default function ActivityRunner({
                           handleTapStudentTimer(stu);
                         }
                       }}
-                      className={`px-2 py-1.5 rounded-lg border text-left transition cursor-pointer select-none flex flex-col justify-between gap-1 ${
+                      className={`px-2 py-1.5 rounded-lg border-2 text-left transition cursor-pointer select-none flex flex-col justify-between gap-1 active:scale-[0.98] ${
                         isFinished
-                          ? "bg-emerald-700 border-emerald-800 text-white shadow-xs"
+                          ? "bg-emerald-700 border-emerald-900 text-white shadow-xs"
                           : isAbsent || isExempt
-                          ? "bg-slate-200 border-slate-300 text-slate-600"
-                          : "bg-slate-50 hover:bg-sky-50 border-slate-200 text-slate-900 active:scale-[0.98]"
+                          ? "bg-slate-200 border-slate-400 text-slate-600"
+                          : genderCardClass
                       }`}
                     >
                       <div className="font-bold text-[17px] leading-tight truncate">
