@@ -3,6 +3,7 @@ import {
   adminAddTeacherToWorkspace,
   adminCreateWorkspace,
   adminDeleteWorkspace,
+  adminMoveTeacherToSchool,
   adminRemoveTeacherFromWorkspace,
   adminToggleDisableUser,
   adminToggleSuspendTeacher,
@@ -28,8 +29,10 @@ export default function SuperAdminPanel({
   const [newWsEmail, setNewWsEmail] = useState("");
   const [creatingWs, setCreatingWs] = useState(false);
 
-  // Per-workspace "Add Teacher by Email" input drafts
+  // Per-workspace "Add Teacher by Email" input drafts & user school move drafts
   const [addEmailDrafts, setAddEmailDrafts] = useState({});
+  const [userSchoolDrafts, setUserSchoolDrafts] = useState({});
+  const [movingKey, setMovingKey] = useState("");
 
   useEffect(() => {
     const unsubWs = subscribeAllWorkspaces(setWorkspaces, demoMode);
@@ -92,6 +95,46 @@ export default function SuperAdminPanel({
     }
   };
 
+  const handleMoveTeacher = async ({
+    uid = "",
+    email = "",
+    displayName = "",
+    fromWorkspaceIds = [],
+    toWorkspaceId = "",
+  }) => {
+    const targetSchool = workspaces.find((w) => w.id === toWorkspaceId);
+    const label = email || displayName || uid;
+    const confirmMsg = toWorkspaceId
+      ? `Move ${label} to "${targetSchool?.name || "selected school"}"?`
+      : `Unassign ${label} from their current school?`;
+    if (!confirm(confirmMsg)) return;
+
+    const busyKey = uid || email;
+    setMovingKey(busyKey);
+    setStatusMsg("");
+    try {
+      await adminMoveTeacherToSchool(
+        {
+          uid,
+          email,
+          displayName,
+          fromWorkspaceIds,
+          toWorkspaceId,
+        },
+        demoMode
+      );
+      setStatusMsg(
+        toWorkspaceId
+          ? `Moved ${label} to "${targetSchool?.name || "new school"}".`
+          : `Unassigned ${label} from school.`
+      );
+    } catch (err) {
+      alert("Could not move teacher: " + err.message);
+    } finally {
+      setMovingKey("");
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Banner */}
@@ -107,7 +150,37 @@ export default function SuperAdminPanel({
             Create school accounts, assign multiple PE teachers to each school so they can manage their own rosters and share students, or open any school account to support teachers directly.
           </p>
         </div>
-        <div className="flex gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="bg-white/10 rounded-xl px-3.5 py-2 text-left">
+            <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+              Email Signup Invite Code
+            </div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <span className="font-mono font-extrabold text-sm">
+                {(
+                  import.meta.env?.VITE_TEACHER_INVITE_CODE || "MENIFEE-FIT-2026"
+                )
+                  .trim()
+                  .toUpperCase()}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const code = (
+                    import.meta.env?.VITE_TEACHER_INVITE_CODE ||
+                    "MENIFEE-FIT-2026"
+                  )
+                    .trim()
+                    .toUpperCase();
+                  navigator.clipboard.writeText(code);
+                  setStatusMsg(`Copied signup invite code: ${code}`);
+                }}
+                className="text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded font-bold"
+              >
+                Copy
+              </button>
+            </div>
+          </div>
           <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
             <div className="text-lg font-extrabold">{workspaces.length}</div>
             <div className="text-slate-300">Schools</div>
@@ -318,7 +391,44 @@ export default function SuperAdminPanel({
                             )}
                           </div>
                           {!isSelfAdmin && (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {workspaces.length > 1 && (
+                                <select
+                                  aria-label={`Move ${label} to another school`}
+                                  value=""
+                                  disabled={movingKey === uid}
+                                  onChange={(e) => {
+                                    const nextSchoolId = e.target.value;
+                                    if (!nextSchoolId) return;
+                                    const matchedUser = users.find(
+                                      (u) => u.uid === uid
+                                    );
+                                    handleMoveTeacher({
+                                      uid,
+                                      email:
+                                        ws.teacherEmails?.[uid] ||
+                                        matchedUser?.email ||
+                                        "",
+                                      displayName:
+                                        ws.teacherNames?.[uid] ||
+                                        matchedUser?.displayName ||
+                                        "",
+                                      fromWorkspaceIds: [ws.id],
+                                      toWorkspaceId: nextSchoolId,
+                                    });
+                                  }}
+                                  className="border border-slate-300 rounded-md px-2 py-0.5 text-[11px] bg-slate-50 text-slate-700 font-semibold"
+                                >
+                                  <option value="">Move to school...</option>
+                                  {workspaces
+                                    .filter((other) => other.id !== ws.id)
+                                    .map((other) => (
+                                      <option key={other.id} value={other.id}>
+                                        {other.name}
+                                      </option>
+                                    ))}
+                                </select>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -361,7 +471,7 @@ export default function SuperAdminPanel({
                     {pendingEmails.map((pEmail) => (
                       <div
                         key={pEmail}
-                        className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
                       >
                         <div>
                           <span className="font-semibold text-amber-900">
@@ -371,19 +481,47 @@ export default function SuperAdminPanel({
                             (Pre-assigned — will auto-link on first sign-in)
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminRemoveTeacherFromWorkspace(
-                              ws.id,
-                              { pendingEmail: pEmail },
-                              demoMode
-                            )
-                          }
-                          className="text-xs font-semibold text-red-600 hover:underline"
-                        >
-                          Remove
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {workspaces.length > 1 && (
+                            <select
+                              aria-label={`Move ${pEmail} to another school`}
+                              value=""
+                              disabled={movingKey === pEmail}
+                              onChange={(e) => {
+                                const nextSchoolId = e.target.value;
+                                if (!nextSchoolId) return;
+                                handleMoveTeacher({
+                                  email: pEmail,
+                                  fromWorkspaceIds: [ws.id],
+                                  toWorkspaceId: nextSchoolId,
+                                });
+                              }}
+                              className="border border-amber-300 rounded-md px-2 py-0.5 text-[11px] bg-white text-slate-700 font-semibold"
+                            >
+                              <option value="">Move to school...</option>
+                              {workspaces
+                                .filter((other) => other.id !== ws.id)
+                                .map((other) => (
+                                  <option key={other.id} value={other.id}>
+                                    {other.name}
+                                  </option>
+                                ))}
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminRemoveTeacherFromWorkspace(
+                                ws.id,
+                                { pendingEmail: pEmail },
+                                demoMode
+                              )
+                            }
+                            className="text-xs font-semibold text-red-600 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -442,7 +580,7 @@ export default function SuperAdminPanel({
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
                   <th className="py-2.5 px-4">Email</th>
                   <th className="py-2.5 px-4">Display Name</th>
-                  <th className="py-2.5 px-4">Workspaces</th>
+                  <th className="py-2.5 px-4">Assigned School</th>
                   <th className="py-2.5 px-4">Status</th>
                   <th className="py-2.5 px-4 text-right">Action</th>
                 </tr>
@@ -453,6 +591,13 @@ export default function SuperAdminPanel({
                   const memberOf = workspaces.filter((ws) =>
                     (ws.teacherUids || []).includes(u.uid)
                   );
+                  const currentSchoolId = memberOf[0]?.id || "";
+                  const selectedDraft =
+                    userSchoolDrafts[u.uid] !== undefined
+                      ? userSchoolDrafts[u.uid]
+                      : currentSchoolId;
+                  const hasSchoolChange = selectedDraft !== currentSchoolId;
+
                   return (
                     <tr key={u.uid || u.id}>
                       <td className="py-2.5 px-4 font-semibold text-slate-900">
@@ -466,10 +611,45 @@ export default function SuperAdminPanel({
                       <td className="py-2.5 px-4 text-slate-600">
                         {u.displayName || "—"}
                       </td>
-                      <td className="py-2.5 px-4 text-slate-600">
-                        {memberOf.length > 0
-                          ? memberOf.map((w) => w.name).join(", ")
-                          : "None"}
+                      <td className="py-2.5 px-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            aria-label={`Assign school for ${u.email}`}
+                            value={selectedDraft}
+                            onChange={(e) =>
+                              setUserSchoolDrafts((prev) => ({
+                                ...prev,
+                                [u.uid]: e.target.value,
+                              }))
+                            }
+                            className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white font-medium max-w-[200px]"
+                          >
+                            <option value="">Unassigned</option>
+                            {workspaces.map((ws) => (
+                              <option key={ws.id} value={ws.id}>
+                                {ws.name}
+                              </option>
+                            ))}
+                          </select>
+                          {hasSchoolChange && (
+                            <button
+                              type="button"
+                              disabled={movingKey === u.uid}
+                              onClick={() =>
+                                handleMoveTeacher({
+                                  uid: u.uid,
+                                  email: u.email,
+                                  displayName: u.displayName,
+                                  fromWorkspaceIds: memberOf.map((w) => w.id),
+                                  toWorkspaceId: selectedDraft,
+                                })
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-[11px] font-bold"
+                            >
+                              {movingKey === u.uid ? "Moving..." : "Move"}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-4">
                         <span

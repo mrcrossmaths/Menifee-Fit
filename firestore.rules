@@ -32,35 +32,36 @@ service cloud.firestore {
       );
     }
 
-    // Global user directory so Super Admin can view, add, or disable users
+    function isInvitedTeacherJoining() {
+      return isSignedIn() &&
+        'teacherUids' in request.resource.data &&
+        request.auth.uid in request.resource.data.teacherUids &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'teacherUids',
+          'teacherEmails',
+          'teacherNames',
+          'pendingTeacherEmails'
+        ]);
+    }
+
+    // Global user directory so Super Admin can view, assign, or disable users
     match /users/{uid} {
       allow read: if isSuperAdmin() || (isSignedIn() && request.auth.uid == uid);
       allow create, update: if isSuperAdmin() || (isSignedIn() && request.auth.uid == uid);
       allow delete: if isSuperAdmin();
     }
 
+    // Invite-only School Accounts: ONLY Super Admin can create or delete schools
     match /workspaces/{workspaceId} {
       allow read: if isSuperAdmin() || isSignedIn();
 
-      allow create: if isSuperAdmin() || (
-        isSignedIn() &&
-        'teacherUids' in request.resource.data &&
-        request.auth.uid in request.resource.data.teacherUids
-      );
+      allow create: if isSuperAdmin();
 
-      allow update: if isSuperAdmin() || (
-        isSignedIn() && (
-          isWorkspaceMemberData(resource.data) ||
-          ('teacherUids' in request.resource.data &&
-            request.auth.uid in request.resource.data.teacherUids)
-        )
-      );
+      allow update: if isSuperAdmin() ||
+        (isSignedIn() && isWorkspaceMemberData(resource.data)) ||
+        isInvitedTeacherJoining();
 
-      allow delete: if isSuperAdmin() || (
-        isSignedIn() &&
-        'ownerUid' in resource.data &&
-        request.auth.uid == resource.data.ownerUid
-      );
+      allow delete: if isSuperAdmin();
 
       match /schoolYears/{yearId} {
         allow read, write: if isWorkspaceTeacher(workspaceId);

@@ -37,7 +37,7 @@ import SuperAdminPanel from "./components/SuperAdminPanel";
 import BatchReportViewer from "./components/BatchReportViewer";
 
 const TEACHER_INVITE_CODE = (
-  import.meta.env?.VITE_TEACHER_INVITE_CODE || ""
+  import.meta.env?.VITE_TEACHER_INVITE_CODE || "MENIFEE-FIT-2026"
 )
   .trim()
   .toUpperCase();
@@ -66,6 +66,9 @@ export default function App() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCodeInput, setInviteCodeInput] = useState("");
+  const [gateJoinCode, setGateJoinCode] = useState("");
+  const [gateError, setGateError] = useState("");
+  const [gateJoining, setGateJoining] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -310,11 +313,10 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
     setAuthSubmitting(true);
     try {
       if (authMode === "signup") {
-        if (
-          TEACHER_INVITE_CODE &&
-          inviteCodeInput.trim().toUpperCase() !== TEACHER_INVITE_CODE
-        ) {
-          setAuthError("Enter the valid Teacher Invite Code to register.");
+        if (inviteCodeInput.trim().toUpperCase() !== TEACHER_INVITE_CODE) {
+          setAuthError(
+            "A valid Invitation / Access Code is required to create a Menifee-Fit account."
+          );
           setAuthSubmitting(false);
           return;
         }
@@ -371,8 +373,24 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
     setSettingsOpen(true);
   };
 
-  const handleSaveSettings = async (e) => {
-    e.preventDefault();
+  const hasUnsavedSettings = () => {
+    if (!workspace?.id) return false;
+    const cleanName = settingsNameDraft.trim() || workspace.name || "";
+    const cleanSchool = settingsSchoolDraft.trim();
+    const cleanTeacher = settingsTeacherNameDraft.trim();
+    const savedName = workspace.name || "";
+    const savedSchool = workspace.schoolName || "";
+    const savedTeacher = currentTeacherName || "";
+    return (
+      cleanName !== savedName ||
+      cleanSchool !== savedSchool ||
+      (Boolean(currentTeacherUid) &&
+        Boolean(cleanTeacher) &&
+        cleanTeacher !== savedTeacher)
+    );
+  };
+
+  const persistSettings = async () => {
     if (!workspace?.id) return;
     const cleanTeacherName = settingsTeacherNameDraft.trim();
     const patch = {
@@ -390,7 +408,23 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
       }
     }
     await updateWorkspace(workspace.id, patch, demoMode);
+  };
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    await persistSettings();
     setSettingsStatus("School & teacher settings saved.");
+  };
+
+  const handleCloseSettings = async () => {
+    if (hasUnsavedSettings()) {
+      try {
+        await persistSettings();
+      } catch (err) {
+        console.error("Failed auto-saving settings on close:", err);
+      }
+    }
+    setSettingsOpen(false);
   };
 
   const handleLogoFileChange = async (e) => {
@@ -440,6 +474,22 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
     const url = new URL(window.location.href);
     url.searchParams.delete("report");
     window.history.replaceState({}, "", url.toString());
+  };
+
+  const handleGateJoinSchool = async (e) => {
+    e.preventDefault();
+    setGateError("");
+    setGateJoining(true);
+    try {
+      const joined = await joinWorkspaceByCode(user, gateJoinCode, demoMode);
+      setWorkspace(joined);
+      setOwnWorkspaceId(joined.id);
+      setGateJoinCode("");
+    } catch (err) {
+      setGateError(err.message);
+    } finally {
+      setGateJoining(false);
+    }
   };
 
   // Loading Screen
@@ -572,17 +622,17 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
                     />
                   </div>
 
-                  {authMode === "signup" && TEACHER_INVITE_CODE && (
+                  {authMode === "signup" && (
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        District Teacher Invite Code
+                        Invitation / Access Code *
                       </label>
                       <input
                         type="text"
                         required
                         value={inviteCodeInput}
                         onChange={(e) => setInviteCodeInput(e.target.value)}
-                        placeholder="Enter invite code"
+                        placeholder="Enter invitation code from administrator"
                         className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm uppercase font-mono"
                       />
                     </div>
@@ -638,6 +688,72 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
                 </div>
               </>
             )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Invite-Only Gate: signed-in user who is NOT assigned to any school and NOT Super Admin
+  if (user && !demoMode && !workspace && !isSuperAdmin) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
+          <div
+            className="p-6 text-white space-y-1"
+            style={{ backgroundColor: "#0f4c81" }}
+          >
+            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+              Invitation Only
+            </span>
+            <h1 className="text-xl font-extrabold">Menifee-Fit</h1>
+            <p className="text-xs text-sky-100">
+              Signed in as {user.email}
+            </p>
+          </div>
+
+          <div className="p-6 space-y-4">
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 leading-relaxed">
+              <strong>Menifee-Fit is by invitation only.</strong> Your email is not currently assigned to a school account. Enter your 6-character <strong>School Join Code</strong> below, or ask your administrator (<strong>ddprophoto@gmail.com</strong>) to add your email to your school.
+            </div>
+
+            <form onSubmit={handleGateJoinSchool} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  6-Character School Join Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={gateJoinCode}
+                  onChange={(e) => setGateJoinCode(e.target.value)}
+                  placeholder="e.g., MVMS26"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-mono uppercase tracking-wider"
+                />
+              </div>
+
+              {gateError && (
+                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5">
+                  {gateError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={gateJoining}
+                className="w-full py-2.5 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white font-bold text-sm"
+              >
+                {gateJoining ? "Verifying Code..." : "Join School"}
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold"
+            >
+              Sign Out
+            </button>
           </div>
         </div>
       </div>
@@ -1039,18 +1155,24 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
       {settingsOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 no-print">
           <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between sticky top-0 bg-white pb-2 border-b border-slate-100 -mx-5 px-5 -mt-1 pt-1 z-10">
               <h2 className="text-base font-bold text-slate-900">
                 Branding, Logo &amp; Settings
               </h2>
               <button
                 type="button"
-                onClick={() => setSettingsOpen(false)}
-                className="text-slate-400 hover:text-slate-700 font-bold px-2 py-1"
+                onClick={handleCloseSettings}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-bold transition"
               >
-                ✕
+                Close
               </button>
             </div>
+
+            {settingsStatus && (
+              <div className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                ✓ {settingsStatus}
+              </div>
+            )}
 
             {/* School / Department Logo Upload */}
             <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-2.5">
@@ -1232,12 +1354,6 @@ const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending";
                 </button>
               )}
             </div>
-
-            {settingsStatus && (
-              <div className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
-                {settingsStatus}
-              </div>
-            )}
           </div>
         </div>
       )}

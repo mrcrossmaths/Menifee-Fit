@@ -576,10 +576,22 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     }
   }
 
-  // 3. Create a brand new workspace + first school year automatically
-  const displayName = user.displayName || cleanEmail.split("@")[0] || "PE Teacher";
+  // 3. Invite-only protection: ONLY Super Admin can auto-open or initialize a School Account
+  if (!isSuperAdminEmail(cleanEmail)) {
+    return null;
+  }
+
+  // If Super Admin isn't explicitly listed on a school yet, open the first existing school if any
+  const anySchoolSnap = await getDocs(collection(db, "workspaces"));
+  if (!anySchoolSnap.empty) {
+    const d = anySchoolSnap.docs[0];
+    return { id: d.id, ...d.data() };
+  }
+
+  // Otherwise bootstrap the initial School Account for Super Admin
+  const displayName = user.displayName || cleanEmail.split("@")[0] || "Super Admin";
   const newWorkspace = {
-    name: `${displayName}'s PE Classes`,
+    name: "Menifee Union School District",
     schoolName: "Menifee Union School District",
     ownerUid: user.uid,
     teacherUids: [user.uid],
@@ -816,12 +828,124 @@ export async function adminAddTeacherToWorkspace(
       teacherUids: arrayUnion(matchedUser.uid),
       suspendedUids: arrayRemove(matchedUser.uid),
       [`teacherEmails.${matchedUser.uid}`]: cleanEmail,
+      ...(matchedUser.displayName
+        ? { [`teacherNames.${matchedUser.uid}`]: matchedUser.displayName }
+        : {}),
     });
   } else {
     await updateDoc(doc(db, "workspaces", workspaceId), {
       pendingTeacherEmails: arrayUnion(cleanEmail),
     });
   }
+}
+
+export async function adminMoveTeacherToSchool(
+  {
+    uid = "",
+    email = "",
+    displayName = "",
+    fromWorkspaceIds = [],
+    toWorkspaceId = "",
+  },
+  demoMode = false
+) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const cleanName =
+    String(displayName || "").trim() ||
+    (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
+  const removeIds = Array.from(new Set(fromWorkspaceIds.filter(Boolean))).filter(
+    (id) => id !== toWorkspaceId
+  );
+
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      // Remove from source school(s)
+      if (removeIds.includes(w.id)) {
+        const nextEmails = { ...w.teacherEmails };
+        const nextNames = { ...w.teacherNames };
+        if (uid) {
+          delete nextEmails[uid];
+          delete nextNames[uid];
+        }
+        return {
+          ...w,
+          teacherUids: uid
+            ? (w.teacherUids || []).filter((id) => id !== uid)
+            : w.teacherUids || [],
+          suspendedUids: uid
+            ? (w.suspendedUids || []).filter((id) => id !== uid)
+            : w.suspendedUids || [],
+          teacherEmails: nextEmails,
+          teacherNames: nextNames,
+          pendingTeacherEmails: cleanEmail
+            ? (w.pendingTeacherEmails || []).filter((e) => e !== cleanEmail)
+            : w.pendingTeacherEmails || [],
+        };
+      }
+      // Add to target school
+      if (toWorkspaceId && w.id === toWorkspaceId) {
+        if (uid) {
+          return {
+            ...w,
+            teacherUids: Array.from(new Set([...(w.teacherUids || []), uid])),
+            suspendedUids: (w.suspendedUids || []).filter((id) => id !== uid),
+            teacherEmails: cleanEmail
+              ? { ...w.teacherEmails, [uid]: cleanEmail }
+              : w.teacherEmails || {},
+            teacherNames: { ...w.teacherNames, [uid]: cleanName },
+            pendingTeacherEmails: cleanEmail
+              ? (w.pendingTeacherEmails || []).filter((e) => e !== cleanEmail)
+              : w.pendingTeacherEmails || [],
+          };
+        }
+        if (cleanEmail) {
+          return {
+            ...w,
+            pendingTeacherEmails: Array.from(
+              new Set([...(w.pendingTeacherEmails || []), cleanEmail])
+            ),
+          };
+        }
+      }
+      return w;
+    });
+    writeDemoState(state);
+    return;
+  }
+
+  const batch = writeBatch(db);
+  removeIds.forEach((srcId) => {
+    const patch = {};
+    if (uid) {
+      patch.teacherUids = arrayRemove(uid);
+      patch.suspendedUids = arrayRemove(uid);
+      patch[`teacherEmails.${uid}`] = deleteField();
+      patch[`teacherNames.${uid}`] = deleteField();
+    }
+    if (cleanEmail) {
+      patch.pendingTeacherEmails = arrayRemove(cleanEmail);
+    }
+    batch.update(doc(db, "workspaces", srcId), patch);
+  });
+
+  if (toWorkspaceId) {
+    if (uid) {
+      batch.update(doc(db, "workspaces", toWorkspaceId), {
+        teacherUids: arrayUnion(uid),
+        suspendedUids: arrayRemove(uid),
+        ...(cleanEmail ? { [`teacherEmails.${uid}`]: cleanEmail } : {}),
+        [`teacherNames.${uid}`]: cleanName,
+        ...(cleanEmail ? { pendingTeacherEmails: arrayRemove(cleanEmail) } : {}),
+      });
+    } else if (cleanEmail) {
+      batch.update(doc(db, "workspaces", toWorkspaceId), {
+        pendingTeacherEmails: arrayUnion(cleanEmail),
+      });
+    }
+  }
+
+  await batch.commit();
 }
 
 export async function adminRemoveTeacherFromWorkspace(
