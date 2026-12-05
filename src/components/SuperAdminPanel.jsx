@@ -20,6 +20,7 @@ import {
   isSchoolPublicRecordsEnabled,
   normalizeRecordsAccessCode,
 } from "../lib/recordsUtils";
+import FeedbackInbox from "./FeedbackInbox";
 
 function formatTimestamp(ts) {
   if (!ts) return "";
@@ -52,6 +53,7 @@ export default function SuperAdminPanel({
   const [workspaces, setWorkspaces] = useState([]);
   const [users, setUsers] = useState([]);
   const [accountRequests, setAccountRequests] = useState([]);
+  const [openFeedbackCount, setOpenFeedbackCount] = useState(0);
   const [showPastRequests, setShowPastRequests] = useState(false);
   const [requestSchoolDrafts, setRequestSchoolDrafts] = useState({});
   const [processingReqId, setProcessingReqId] = useState("");
@@ -389,6 +391,25 @@ export default function SuperAdminPanel({
               Pending Requests
             </div>
           </div>
+          <a
+            href="#admin-feedback-inbox"
+            className={`rounded-xl px-3.5 py-2 text-center transition ${
+              openFeedbackCount > 0
+                ? "bg-sky-400 text-slate-950 hover:bg-sky-300"
+                : "bg-white/10 text-white hover:bg-white/20"
+            }`}
+          >
+            <div className="text-lg font-extrabold">{openFeedbackCount}</div>
+            <div
+              className={
+                openFeedbackCount > 0
+                  ? "text-slate-900 font-bold"
+                  : "text-slate-300"
+              }
+            >
+              Open Feedback
+            </div>
+          </a>
           <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
             <div className="text-lg font-extrabold">{workspaces.length}</div>
             <div className="text-slate-300">Schools</div>
@@ -619,6 +640,15 @@ export default function SuperAdminPanel({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Help, Feature Recommendations & Bug Reports Inbox */}
+      <div id="admin-feedback-inbox">
+        <FeedbackInbox
+          brandColor="#0f4c81"
+          demoMode={demoMode}
+          onOpenCountChange={setOpenFeedbackCount}
+        />
       </div>
 
       {/* Create New School Account */}

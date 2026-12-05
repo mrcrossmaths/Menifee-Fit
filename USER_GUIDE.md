@@ -2,7 +2,7 @@
 
 **Menifee-Fit** is an offline-first PE & FitnessGram Progressive Web App (PWA) designed for middle school and K–12 PE departments running Periods 1–6 on iPads, phones, and desktop computers.
 
-> **In-App Access:** Once signed in, teachers and administrators can open this guide anytime from the **❓ Help & Features** button in the top header (desktop), inside the **☰ Menu** (iPad/iPhone), or via the floating **❓ Help & Features** button in the bottom-left corner on desktop.
+> **In-App Access & Feedback:** Once signed in, teachers and administrators can open this guide anytime from the **❓ Help & Features** button in the top header (desktop), inside the **☰ Menu** (iPad/iPhone), or via the floating **❓ Help & Features** button in the bottom-left corner on desktop. Use the **💡 Feature / Bug Report** tab inside the Help modal to recommend new features, report bugs, or ask questions directly to the administrator's inbox.
 
 ---
 
@@ -254,6 +254,7 @@ Open **Logo & Settings** from the top bar (or mobile **☰** menu):
 ### 9.3 School Provisioning, Teacher Transfers & Support Mode
 - Create or delete school workspaces, add/invite teacher emails, resend sign-in emails, transfer teachers between schools, suspend/unsuspend teachers within a school, or disable/re-enable user accounts globally.
 - Manage each school's Public Student Records toggle and School Access Code directly from the console.
+- Review teacher-submitted feature ideas, bug reports, and questions inside the **📥 Feature Requests, Bug Reports & Help Inbox** right in the Super Admin Console (filter by Open/Resolved or category, mark resolved, or delete).
 - Click **Open School** on any school workspace to enter **Super Admin Support Mode** (amber top banner) to view or help fix rosters, activities, and reports; click **Admin Console** or **Exit School** in the amber banner to return.
 
 ![Super Admin Console with Teacher Account Requests and School Accounts](public/guide/15-super-admin-console.png)

@@ -131,6 +131,59 @@ service cloud.firestore {
         (isPendingEmailInviteJoin() || isJoinCodeTeacherJoin());
     }
 
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidFeedbackCreate(data) {
+      return data.keys().hasAll([
+          'appName',
+          'category',
+          'message',
+          'status',
+          'userId',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'appName',
+          'category',
+          'subject',
+          'message',
+          'contactEmail',
+          'userId',
+          'userName',
+          'userRole',
+          'workspaceId',
+          'schoolName',
+          'currentTab',
+          'status',
+          'userAgent',
+          'createdAt'
+        ]) &&
+        data.status == 'open' &&
+        data.category in ['feature', 'bug', 'question', 'help', 'suggestion'] &&
+        data.userId is string &&
+        data.userId == request.auth.uid &&
+        data.appName is string &&
+        data.appName.size() > 0 &&
+        data.appName.size() <= 80 &&
+        data.message is string &&
+        data.message.size() > 0 &&
+        data.message.size() <= 4000 &&
+        data.createdAt is string &&
+        data.createdAt.size() > 0 &&
+        data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'subject', 200) &&
+        isOptionalString(data, 'contactEmail', 160) &&
+        isOptionalString(data, 'userName', 120) &&
+        isOptionalString(data, 'userRole', 40) &&
+        isOptionalString(data, 'workspaceId', 120) &&
+        isOptionalString(data, 'schoolName', 160) &&
+        isOptionalString(data, 'currentTab', 80) &&
+        isOptionalString(data, 'userAgent', 500);
+    }
+
     // Public anonymized school records board keyed by School Access Code
     // Students must enter their school's access code (no public listing of other schools)
     // Contains NO student names, IDs, or PII
@@ -157,6 +210,21 @@ service cloud.firestore {
         request.resource.data.email is string &&
         request.resource.data.email.size() > 3 &&
         request.resource.data.email.size() <= 160;
+      allow read, update, delete: if isSuperAdmin();
+    }
+
+    // In-app user feedback, bug reports, questions, and feature suggestions
+    // (Submitted from Help & Features Guide; reviewed by Super Admin in Feedback Inbox)
+    // Assumed Data Model:
+    //   Required: appName (string 1..80), category (enum), message (string 1..4000),
+    //             status ('open' on create), userId (string == auth.uid), createdAt (string 1..64)
+    //   Optional: subject (string <=200), contactEmail (string <=160), userName (string <=120),
+    //             userRole (string <=40), workspaceId (string <=120), schoolName (string <=160),
+    //             currentTab (string <=80), userAgent (string <=500)
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn() &&
+        isNotDisabledUser() &&
+        isValidFeedbackCreate(request.resource.data);
       allow read, update, delete: if isSuperAdmin();
     }
 

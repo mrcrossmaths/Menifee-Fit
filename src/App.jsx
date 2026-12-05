@@ -2406,7 +2406,11 @@ export default function App() {
         isStandaloneAdminMode={isStandaloneAdminMode}
         brandColor={headerBgColor}
         schoolName={workspace?.schoolName || workspace?.name || ""}
+        workspaceId={workspace?.id || ""}
+        userId={user?.uid || (demoMode ? "demo-admin" : "")}
+        userName={currentTeacherName || user?.displayName || ""}
         userEmail={user?.email || ""}
+        demoMode={demoMode}
       />
     </div>
   );

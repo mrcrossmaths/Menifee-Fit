@@ -1,4 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
+import { submitFeedback } from "../lib/dataStore";
+
+const FEEDBACK_CATEGORIES = [
+  { value: "feature", label: "💡 Feature Recommendation" },
+  { value: "bug", label: "🐞 Bug / Issue Report" },
+  { value: "question", label: "❓ Question" },
+  { value: "help", label: "🆘 Need Help" },
+  { value: "suggestion", label: "💬 Comment / Suggestion" },
+];
+
+const FEEDBACK_TAB_ID = "__feedback__";
 
 const GUIDE_SECTIONS = [
   {
@@ -522,7 +533,11 @@ export default function HelpGuideModal({
   isStandaloneAdminMode = false,
   brandColor = "#0f4c81",
   schoolName = "",
+  workspaceId = "",
+  userId = "",
+  userName = "",
   userEmail = "",
+  demoMode = false,
 }) {
   const availableSections = useMemo(
     () => GUIDE_SECTIONS.filter((sec) => !sec.adminOnly || isSuperAdmin),
@@ -538,13 +553,25 @@ export default function HelpGuideModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [viewAll, setViewAll] = useState(false);
 
+  // Recommend a Feature / Report a Bug form state
+  const [fbCategory, setFbCategory] = useState("feature");
+  const [fbSubject, setFbSubject] = useState("");
+  const [fbMessage, setFbMessage] = useState("");
+  const [fbContactEmail, setFbContactEmail] = useState(userEmail || "");
+  const [fbSubmitting, setFbSubmitting] = useState(false);
+  const [fbSubmitted, setFbSubmitted] = useState(false);
+  const [fbError, setFbError] = useState("");
+
   useEffect(() => {
     if (isOpen) {
       setActiveSectionId(defaultSectionId);
       setSearchQuery("");
       setViewAll(false);
+      setFbSubmitted(false);
+      setFbError("");
+      setFbContactEmail(userEmail || "");
     }
-  }, [isOpen, defaultSectionId]);
+  }, [isOpen, defaultSectionId, userEmail]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -657,14 +684,71 @@ export default function HelpGuideModal({
   };
 
   const featureRequestMailto = useMemo(() => {
-    const subject = encodeURIComponent("Menifee-Fit Help / Feature Request");
+    const subject = encodeURIComponent(
+      fbSubject.trim() || "Menifee-Fit Feature Request / Bug Report"
+    );
     const body = encodeURIComponent(
-      `Hi,\n\nSchool: ${schoolName || "N/A"}\nAccount: ${
+      `Hi,\n\nType: ${fbCategory}\nSchool: ${schoolName || "N/A"}\nAccount: ${
         userEmail || "Signed-in User"
-      }\nScreen: ${activeTab || "general"}\n\nQuestion, issue, or feature idea:\n\n`
+      }\nScreen: ${activeTab || "general"}\n\n${
+        fbMessage.trim() || "Question, bug report, or feature idea:"
+      }\n`
     );
     return `mailto:ddprophoto@gmail.com?subject=${subject}&body=${body}`;
-  }, [schoolName, userEmail, activeTab]);
+  }, [schoolName, userEmail, activeTab, fbCategory, fbSubject, fbMessage]);
+
+  const isFeedbackView =
+    activeSectionId === FEEDBACK_TAB_ID && !searchQuery.trim() && !viewAll;
+
+  const openFeedbackTab = (presetCategory = null) => {
+    if (presetCategory) setFbCategory(presetCategory);
+    setSearchQuery("");
+    setViewAll(false);
+    setFbError("");
+    setActiveSectionId(FEEDBACK_TAB_ID);
+  };
+
+  const handleSubmitFeedback = async (e) => {
+    e.preventDefault();
+    setFbError("");
+    const cleanMessage = fbMessage.trim();
+    if (!cleanMessage) {
+      setFbError(
+        "Please enter details about your feature idea, bug, or question before sending."
+      );
+      return;
+    }
+
+    setFbSubmitting(true);
+    try {
+      await submitFeedback(
+        {
+          category: fbCategory,
+          subject: fbSubject.trim(),
+          message: cleanMessage,
+          contactEmail: fbContactEmail.trim(),
+          userId: userId || (demoMode ? "demo-admin" : ""),
+          userName: userName || userEmail || "Signed-In User",
+          userRole: isSuperAdmin ? "super_admin" : "teacher",
+          workspaceId,
+          schoolName,
+          currentTab: activeTab || "",
+        },
+        demoMode
+      );
+      setFbSubmitted(true);
+      setFbSubject("");
+      setFbMessage("");
+    } catch (err) {
+      setFbError(
+        `Could not send feedback: ${(
+          err?.message || "Permission denied"
+        ).replace("Firebase: ", "")}`
+      );
+    } finally {
+      setFbSubmitting(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -739,6 +823,7 @@ export default function HelpGuideModal({
           <div className="flex flex-wrap gap-1.5">
             {filteredSections.map((sec) => {
               const isSelected =
+                !isFeedbackView &&
                 !viewAll &&
                 !searchQuery.trim() &&
                 displayedSections[0]?.id === sec.id;
@@ -766,12 +851,195 @@ export default function HelpGuideModal({
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              onClick={() => openFeedbackTab()}
+              style={
+                isFeedbackView
+                  ? { backgroundColor: brandColor, borderColor: brandColor }
+                  : undefined
+              }
+              className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition flex items-center gap-1 ${
+                isFeedbackView
+                  ? "text-white shadow-xs"
+                  : "bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100"
+              }`}
+            >
+              <span aria-hidden="true">💡</span>
+              <span>Feature / Bug Report</span>
+            </button>
           </div>
         </div>
 
-        {/* Guide Content */}
+        {/* Guide Content OR Feature / Bug Submission Form */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-6">
-          {displayedSections.length === 0 ? (
+          {isFeedbackView ? (
+            <div className="max-w-xl mx-auto space-y-4">
+              <div className="bg-slate-100 border border-slate-200 rounded-xl px-4 py-3 space-y-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  💬 Recommend a Feature, Report a Bug, or Ask for Help
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Share a feature idea, report an issue, or ask a question for Menifee-Fit. Your submission goes straight to the administrator&apos;s Feedback Inbox.
+                </p>
+              </div>
+
+              {fbSubmitted ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-center space-y-3">
+                  <div className="text-base font-extrabold text-emerald-900">
+                    ✓ Message Received!
+                  </div>
+                  <p className="text-xs text-emerald-800 leading-relaxed">
+                    Thanks for reaching out. Your note has been saved to the Menifee-Fit Feedback Inbox for review.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setFbSubmitted(false)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50"
+                    >
+                      Send Another
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSectionId(defaultSectionId)}
+                      style={{ backgroundColor: brandColor }}
+                      className="px-4 py-2 rounded-xl text-white text-xs font-bold shadow-xs"
+                    >
+                      Back to Help Guide
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSubmitFeedback}
+                  className="border border-slate-200 rounded-2xl p-4 sm:p-5 bg-white space-y-3.5 shadow-2xs"
+                >
+                  {fbError && (
+                    <div className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3 space-y-1.5">
+                      <div>{fbError}</div>
+                      <a
+                        href={featureRequestMailto}
+                        className="inline-block underline font-bold text-red-800"
+                      >
+                        Send via Email Instead →
+                      </a>
+                    </div>
+                  )}
+
+                  {/* Quick Category Pills */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="mf-feedback-category"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Type of Note
+                    </label>
+                    <select
+                      id="mf-feedback-category"
+                      value={fbCategory}
+                      onChange={(e) => setFbCategory(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81]"
+                    >
+                      {FEEDBACK_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mf-feedback-subject"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Topic / Summary (Optional)
+                    </label>
+                    <input
+                      id="mf-feedback-subject"
+                      type="text"
+                      value={fbSubject}
+                      onChange={(e) => setFbSubject(e.target.value)}
+                      placeholder={
+                        fbCategory === "bug"
+                          ? "e.g., Stopwatch button issue on iPad Safari"
+                          : "e.g., Add Sit & Reach preset or custom report column"
+                      }
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mf-feedback-email"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Your Email (Optional, for follow-up)
+                    </label>
+                    <input
+                      id="mf-feedback-email"
+                      type="email"
+                      value={fbContactEmail}
+                      onChange={(e) => setFbContactEmail(e.target.value)}
+                      placeholder="teacher@menifeeusd.org"
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="mf-feedback-details"
+                      className="block text-xs font-bold text-slate-700"
+                    >
+                      Details *
+                    </label>
+                    <textarea
+                      id="mf-feedback-details"
+                      rows={5}
+                      required
+                      value={fbMessage}
+                      onChange={(e) => setFbMessage(e.target.value)}
+                      placeholder={
+                        fbCategory === "bug"
+                          ? "Describe what happened, what you expected, and which device/browser you were using..."
+                          : "Share your feature recommendation, workflow idea, or what you need help with..."
+                      }
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white resize-y focus:outline-none focus:ring-2 focus:ring-[#0f4c81]"
+                    />
+                  </div>
+
+                  <div className="text-[11px] text-slate-400">
+                    Context attached:{" "}
+                    <span className="font-mono">
+                      {schoolName ? `${schoolName} • ` : ""}
+                      {isSuperAdmin ? "super_admin" : "teacher"}
+                      {activeTab ? ` • ${activeTab}` : ""}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSectionId(defaultSectionId)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                    >
+                      Back to Guide
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={fbSubmitting}
+                      style={{ backgroundColor: brandColor }}
+                      className="px-4 py-2 rounded-xl text-white text-xs font-bold shadow-xs disabled:opacity-50"
+                    >
+                      {fbSubmitting ? "Sending..." : "Submit Feedback"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          ) : displayedSections.length === 0 ? (
             <div className="text-center py-10 space-y-2">
               <p className="text-sm font-semibold text-slate-600">
                 No guide topics matched &ldquo;{searchQuery}&rdquo;.
@@ -826,12 +1094,24 @@ export default function HelpGuideModal({
         <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 shrink-0">
           <div className="flex flex-wrap items-center gap-3">
             <span>Tip: Press Esc anytime to close.</span>
-            <a
-              href={featureRequestMailto}
-              className="font-bold text-[#0f4c81] hover:underline"
-            >
-              💬 Suggest a Feature / Contact Support
-            </a>
+            {!isFeedbackView && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openFeedbackTab("feature")}
+                  className="font-bold text-[#0f4c81] hover:underline"
+                >
+                  💡 Recommend a Feature
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openFeedbackTab("bug")}
+                  className="font-bold text-rose-700 hover:underline"
+                >
+                  🐞 Report a Bug
+                </button>
+              </>
+            )}
           </div>
           <button
             type="button"

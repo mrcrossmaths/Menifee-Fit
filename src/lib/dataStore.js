@@ -467,6 +467,26 @@ function createInitialDemoState() {
         createdAt: Date.now() - 3600000 * 2,
       },
     ],
+    feedback: [
+      {
+        id: "demo-fb-1",
+        appName: "Menifee-Fit",
+        category: "feature",
+        subject: "Add Sit & Reach default preset",
+        message:
+          "Would love a quick Sit & Reach preset with Left/Right inches similar to Shoulder Stretch!",
+        contactEmail: "coach.martinez@menifeeusd.org",
+        userId: "demo-teacher-2",
+        userName: "Coach Martinez",
+        userRole: "teacher",
+        workspaceId: ws1Id,
+        schoolName: "Menifee Valley Middle School",
+        currentTab: "activities",
+        status: "open",
+        userAgent: "",
+        createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
+      },
+    ],
   };
 }
 
@@ -2219,4 +2239,111 @@ export async function fetchPublicRecordByAccessCode(
   const snap = await getDoc(doc(db, "publicRecords", cleanCode));
   if (!snap.exists()) return null;
   return { id: snap.id, ...snap.data() };
+}
+
+// ---------- Help, Feature Recommendations & Bug Reports (Feedback Inbox) ----------
+
+const ALLOWED_FEEDBACK_CATEGORIES = new Set([
+  "feature",
+  "bug",
+  "question",
+  "help",
+  "suggestion",
+]);
+
+export async function submitFeedback(payload, demoMode = false) {
+  const cleanMessage = String(payload?.message || "").trim().slice(0, 4000);
+  if (!cleanMessage) {
+    throw new Error("Please enter details before submitting.");
+  }
+  const rawCategory = String(payload?.category || "feature").trim().toLowerCase();
+  const category = ALLOWED_FEEDBACK_CATEGORIES.has(rawCategory)
+    ? rawCategory
+    : "feature";
+
+  const record = {
+    appName: "Menifee-Fit",
+    category,
+    subject: String(payload?.subject || "").trim().slice(0, 200),
+    message: cleanMessage,
+    contactEmail: String(payload?.contactEmail || "").trim().slice(0, 160),
+    userId: String(payload?.userId || (demoMode ? "demo-admin" : "")).slice(0, 128),
+    userName: String(payload?.userName || "Signed-In User").trim().slice(0, 120),
+    userRole: String(payload?.userRole || "teacher").trim().slice(0, 40),
+    workspaceId: String(payload?.workspaceId || "").trim().slice(0, 120),
+    schoolName: String(payload?.schoolName || "").trim().slice(0, 160),
+    currentTab: String(payload?.currentTab || "").trim().slice(0, 80),
+    status: "open",
+    userAgent: String(
+      typeof navigator !== "undefined" ? navigator.userAgent || "" : ""
+    ).slice(0, 500),
+    createdAt: new Date().toISOString(),
+  };
+
+  if (demoMode) {
+    const state = readDemoState();
+    const created = { id: generateId("fb"), ...record };
+    state.feedback = [created, ...(state.feedback || [])];
+    writeDemoState(state);
+    return created;
+  }
+
+  const ref = await addDoc(collection(db, "feedback"), record);
+  return { id: ref.id, ...record };
+}
+
+export function subscribeFeedback(callback, onError = null, demoMode = false) {
+  if (demoMode) {
+    const emit = () => {
+      const list = [...(readDemoState().feedback || [])].sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+      );
+      callback(list);
+    };
+    emit();
+    demoListeners.add(emit);
+    return () => demoListeners.delete(emit);
+  }
+
+  const q = query(collection(db, "feedback"), orderBy("createdAt", "desc"));
+  return onSnapshot(
+    q,
+    (snap) => {
+      callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+}
+
+export async function updateFeedbackStatus(
+  feedbackId,
+  nextStatus,
+  demoMode = false
+) {
+  const status = nextStatus === "resolved" ? "resolved" : "open";
+  const resolvedAt = status === "resolved" ? new Date().toISOString() : null;
+
+  if (demoMode) {
+    const state = readDemoState();
+    state.feedback = (state.feedback || []).map((item) =>
+      item.id === feedbackId ? { ...item, status, resolvedAt } : item
+    );
+    writeDemoState(state);
+    return;
+  }
+
+  await updateDoc(doc(db, "feedback", feedbackId), { status, resolvedAt });
+}
+
+export async function deleteFeedbackItem(feedbackId, demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    state.feedback = (state.feedback || []).filter((item) => item.id !== feedbackId);
+    writeDemoState(state);
+    return;
+  }
+
+  await deleteDoc(doc(db, "feedback", feedbackId));
 }

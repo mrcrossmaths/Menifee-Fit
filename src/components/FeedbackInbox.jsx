@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  deleteFeedbackItem,
+  subscribeFeedback,
+  updateFeedbackStatus,
+} from "../lib/dataStore";
+
+const CATEGORY_LABELS = {
+  feature: "💡 Feature Recommendation",
+  bug: "🐞 Bug / Issue",
+  question: "❓ Question",
+  help: "🆘 Need Help",
+  suggestion: "💬 Comment / Suggestion",
+};
+
+export default function FeedbackInbox({
+  brandColor = "#0f4c81",
+  demoMode = false,
+  onOpenCountChange = null,
+}) {
+  const [items, setItems] = useState([]);
+  const [statusFilter, setStatusFilter] = useState("open"); // "open" | "resolved" | "all"
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [busyId, setBusyId] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    const unsub = subscribeFeedback(
+      (list) => {
+        setItems(list);
+        setErrorMsg("");
+      },
+      (err) => {
+        setErrorMsg(
+          `Could not load feedback inbox: ${(
+            err?.message || "Permission denied"
+          ).replace("Firebase: ", "")}`
+        );
+      },
+      demoMode
+    );
+    return () => unsub();
+  }, [demoMode]);
+
+  const openCount = useMemo(
+    () => items.filter((item) => (item.status || "open") === "open").length,
+    [items]
+  );
+
+  useEffect(() => {
+    if (onOpenCountChange) onOpenCountChange(openCount);
+  }, [openCount, onOpenCountChange]);
+
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      const st = item.status || "open";
+      if (statusFilter !== "all" && st !== statusFilter) return false;
+      if (categoryFilter !== "all" && item.category !== categoryFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [items, statusFilter, categoryFilter]);
+
+  async function handleToggleResolved(item) {
+    const currentStatus = item.status || "open";
+    const nextStatus = currentStatus === "resolved" ? "open" : "resolved";
+    setBusyId(item.id);
+    setErrorMsg("");
+    try {
+      await updateFeedbackStatus(item.id, nextStatus, demoMode);
+    } catch (err) {
+      setErrorMsg(
+        `Update failed: ${(err?.message || "Permission denied").replace(
+          "Firebase: ",
+          ""
+        )}`
+      );
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function handleDelete(itemId) {
+    if (!confirm("Delete this feedback entry permanently?")) return;
+    setBusyId(itemId);
+    setErrorMsg("");
+    try {
+      await deleteFeedbackItem(itemId, demoMode);
+    } catch (err) {
+      setErrorMsg(
+        `Delete failed: ${(err?.message || "Permission denied").replace(
+          "Firebase: ",
+          ""
+        )}`
+      );
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <span>📥 Feature Requests, Bug Reports &amp; Help Inbox</span>
+            {openCount > 0 && (
+              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                {openCount} Open
+              </span>
+            )}
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Feature recommendations, bug reports, questions, and help notes submitted by signed-in teachers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Filter feedback by status"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
+          >
+            <option value="open">Open Only ({openCount})</option>
+            <option value="resolved">Resolved</option>
+            <option value="all">All ({items.length})</option>
+          </select>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter feedback by type"
+            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
+          >
+            <option value="all">All Types</option>
+            <option value="feature">💡 Feature Recommendations</option>
+            <option value="bug">🐞 Bugs / Issues</option>
+            <option value="question">❓ Questions</option>
+            <option value="help">🆘 Need Help</option>
+            <option value="suggestion">💬 Comments / Suggestions</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="p-4 space-y-3">
+        {errorMsg && (
+          <div className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
+            {errorMsg}
+          </div>
+        )}
+
+        {filteredItems.length === 0 ? (
+          <p className="text-xs text-slate-500 py-3 text-center">
+            No {statusFilter === "all" ? "" : statusFilter} feedback items match this filter.
+          </p>
+        ) : (
+          filteredItems.map((item) => {
+            const isResolved = (item.status || "open") === "resolved";
+            const catLabel =
+              CATEGORY_LABELS[item.category] || `💬 ${item.category || "Note"}`;
+            const formattedDate = item.createdAt
+              ? new Date(item.createdAt).toLocaleString()
+              : "";
+
+            return (
+              <div
+                key={item.id}
+                className={`rounded-xl border p-4 space-y-2 ${
+                  isResolved
+                    ? "bg-slate-50 border-slate-200"
+                    : "bg-white border-sky-200 shadow-2xs"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800">
+                      {catLabel}
+                    </span>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        isResolved
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {isResolved ? "✓ Resolved" : "• Open"}
+                    </span>
+                    {item.schoolName && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                        {item.schoolName}
+                      </span>
+                    )}
+                    {item.currentTab && (
+                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                        Tab: {item.currentTab}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    {formattedDate}
+                  </span>
+                </div>
+
+                {item.subject && (
+                  <div className="text-sm font-bold text-slate-900">
+                    {item.subject}
+                  </div>
+                )}
+
+                <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">
+                  {item.message}
+                </p>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-slate-500">
+                    <strong className="text-slate-700">
+                      {item.userName || "Signed-In User"}
+                    </strong>{" "}
+                    ({(item.userRole || "teacher").toUpperCase()})
+                    {item.contactEmail ? ` • ${item.contactEmail}` : ""}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => handleToggleResolved(item)}
+                      style={
+                        !isResolved ? { backgroundColor: brandColor } : undefined
+                      }
+                      className={
+                        isResolved
+                          ? "px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                          : "px-3 py-1.5 rounded-lg text-white text-xs font-bold shadow-2xs"
+                      }
+                    >
+                      {busyId === item.id
+                        ? "Saving..."
+                        : isResolved
+                        ? "Reopen"
+                        : "✓ Mark Resolved"}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => handleDelete(item.id)}
+                      className="text-xs font-semibold text-red-600 hover:underline px-1.5"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
