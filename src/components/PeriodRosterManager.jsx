@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import {
   addStudent,
+  bulkDeleteStudents,
   bulkImportStudents,
+  bulkMoveStudentsToTeacher,
   bulkShareStudents,
   bulkUpdateStudentGroups,
   deleteStudent,
@@ -78,10 +80,18 @@ export default function PeriodRosterManager({
   const [shareStatusMsg, setShareStatusMsg] = useState("");
   const [shareModalStudent, setShareModalStudent] = useState(null);
 
-  // Roster filters & inline edit
+  // Roster filters, bulk selection, move modal & inline edit
   const [searchQuery, setSearchQuery] = useState("");
   const [filterGender, setFilterGender] = useState("ALL");
   const [filterGroup, setFilterGroup] = useState("ALL");
+  const [selectedStudentIds, setSelectedStudentIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMoveTeacherUid, setBulkMoveTeacherUid] = useState("");
+  const [bulkMovePeriod, setBulkMovePeriod] = useState("");
+  const [rosterActionMsg, setRosterActionMsg] = useState("");
+  const [moveModalStudent, setMoveModalStudent] = useState(null);
+  const [moveModalTeacherUid, setMoveModalTeacherUid] = useState("");
+  const [moveModalPeriod, setMoveModalPeriod] = useState(1);
   const [editingStudentId, setEditingStudentId] = useState(null);
   const [editDraft, setEditDraft] = useState({});
 
@@ -90,9 +100,14 @@ export default function PeriodRosterManager({
     [workspace]
   );
 
+  const activeSchoolTeachers = useMemo(
+    () => schoolTeachers.filter((t) => !t.isSuspended),
+    [schoolTeachers]
+  );
+
   const coTeachers = useMemo(
-    () => schoolTeachers.filter((t) => t.uid !== currentTeacherUid),
-    [schoolTeachers, currentTeacherUid]
+    () => activeSchoolTeachers.filter((t) => t.uid !== currentTeacherUid),
+    [activeSchoolTeachers, currentTeacherUid]
   );
 
   const periodsConfig = useMemo(() => {
@@ -162,6 +177,14 @@ export default function PeriodRosterManager({
           isStudentOwnedBy(s, currentTeacherUid, workspace)
       ),
     [students, selectedPeriod, currentTeacherUid, workspace]
+  );
+
+  const myOwnedAllStudents = useMemo(
+    () =>
+      (Array.isArray(students) ? students : []).filter((s) =>
+        isStudentOwnedBy(s, currentTeacherUid, workspace)
+      ),
+    [students, currentTeacherUid, workspace]
   );
 
   const countsByPeriod = useMemo(() => {
@@ -243,6 +266,28 @@ export default function PeriodRosterManager({
       return matchesGender && matchesGroup && matchesSearch;
     });
   }, [periodStudents, searchQuery, filterGender, filterGroup]);
+
+  const visibleSelectedIds = useMemo(
+    () =>
+      filteredStudents
+        .filter((s) => selectedStudentIds.has(s.id))
+        .map((s) => s.id),
+    [filteredStudents, selectedStudentIds]
+  );
+
+  const allFilteredSelected =
+    filteredStudents.length > 0 &&
+    visibleSelectedIds.length === filteredStudents.length;
+
+  const removablePeriodStudents = useMemo(
+    () => (rosterScope === "mine" ? myOwnedPeriodStudents : periodStudents),
+    [rosterScope, myOwnedPeriodStudents, periodStudents]
+  );
+
+  const removableAllPeriodsStudents = useMemo(
+    () => (rosterScope === "mine" ? myOwnedAllStudents : scopedAllStudents),
+    [rosterScope, myOwnedAllStudents, scopedAllStudents]
+  );
 
   if (!activeYear) {
     return (
@@ -652,11 +697,13 @@ export default function PeriodRosterManager({
 
   const handleReassignStudentTeacher = async (stu, newTeacherUid) => {
     const newName = getTeacherLabel(workspace, newTeacherUid);
-    await updateStudent(
+    await bulkMoveStudentsToTeacher(
       workspaceId,
       activeYear.id,
-      stu.id,
-      { teacherUid: newTeacherUid, teacherName: newName },
+      [stu.id],
+      newTeacherUid,
+      newName,
+      null,
       demoMode
     );
     setShareModalStudent((prev) =>
@@ -664,6 +711,216 @@ export default function PeriodRosterManager({
         ? { ...prev, teacherUid: newTeacherUid, teacherName: newName }
         : prev
     );
+    setRosterActionMsg(
+      `Moved ${stu.firstName} ${stu.lastName} to ${newName}.`
+    );
+  };
+
+  const toggleSelectStudent = (stuId) => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(stuId)) {
+        next.delete(stuId);
+      } else {
+        next.add(stuId);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedStudentIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredStudents.forEach((s) => next.delete(s.id));
+      } else {
+        filteredStudents.forEach((s) => next.add(s.id));
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedStudentIds(new Set());
+  };
+
+  const handleBulkRemoveSelected = async () => {
+    if (visibleSelectedIds.length === 0) return;
+    if (
+      !confirm(
+        `Remove ${visibleSelectedIds.length} selected student${
+          visibleSelectedIds.length === 1 ? "" : "s"
+        } from ${currentPeriodConfig.label}?`
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    setRosterActionMsg("");
+    try {
+      const removed = await bulkDeleteStudents(
+        workspaceId,
+        activeYear.id,
+        visibleSelectedIds,
+        demoMode
+      );
+      clearSelection();
+      setRosterActionMsg(
+        `Removed ${removed} student${removed === 1 ? "" : "s"} from ${
+          currentPeriodConfig.label
+        }.`
+      );
+    } catch (err) {
+      alert("Could not remove selected students: " + err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleRemoveAllInPeriod = async () => {
+    if (removablePeriodStudents.length === 0) return;
+    const scopeText =
+      rosterScope === "mine"
+        ? `all ${removablePeriodStudents.length} of your student(s)`
+        : `all ${removablePeriodStudents.length} student(s) in this view`;
+    if (
+      !confirm(
+        `Permanently remove ${scopeText} from ${currentPeriodConfig.label}?\n\nExisting recorded activity history is preserved, but these students will be deleted from ${currentPeriodConfig.label}.`
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    setRosterActionMsg("");
+    try {
+      const removed = await bulkDeleteStudents(
+        workspaceId,
+        activeYear.id,
+        removablePeriodStudents.map((s) => s.id),
+        demoMode
+      );
+      clearSelection();
+      setRosterActionMsg(
+        `Removed all ${removed} student${removed === 1 ? "" : "s"} from ${
+          currentPeriodConfig.label
+        }.`
+      );
+    } catch (err) {
+      alert("Could not remove all students in period: " + err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleRemoveAllPeriods = async () => {
+    if (removableAllPeriodsStudents.length === 0) return;
+    const scopeLabel =
+      rosterScope === "mine"
+        ? `ALL ${removableAllPeriodsStudents.length} of your student(s) across Periods 1–6`
+        : `ALL ${removableAllPeriodsStudents.length} student(s) across Periods 1–6 in this school view`;
+    const typed = prompt(
+      `This will permanently remove ${scopeLabel} for ${activeYear.label}.\n\nType REMOVE to confirm:`
+    );
+    if (String(typed || "").trim().toUpperCase() !== "REMOVE") {
+      return;
+    }
+    setBulkBusy(true);
+    setRosterActionMsg("");
+    try {
+      const removed = await bulkDeleteStudents(
+        workspaceId,
+        activeYear.id,
+        removableAllPeriodsStudents.map((s) => s.id),
+        demoMode
+      );
+      clearSelection();
+      setRosterActionMsg(
+        `Removed all ${removed} student${removed === 1 ? "" : "s"} across Periods 1–6.`
+      );
+    } catch (err) {
+      alert("Could not remove all students: " + err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkMoveSelected = async () => {
+    if (visibleSelectedIds.length === 0) return;
+    const targetUid = bulkMoveTeacherUid || coTeachers[0]?.uid || activeSchoolTeachers[0]?.uid;
+    if (!targetUid) {
+      alert("Select a teacher in your school first.");
+      return;
+    }
+    const targetName = getTeacherLabel(workspace, targetUid);
+    const targetPeriodNum = bulkMovePeriod ? Number(bulkMovePeriod) : null;
+    const periodNote = targetPeriodNum ? ` (Period ${targetPeriodNum})` : "";
+    if (
+      !confirm(
+        `Move ${visibleSelectedIds.length} selected student${
+          visibleSelectedIds.length === 1 ? "" : "s"
+        } to ${targetName}${periodNote}?`
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    setRosterActionMsg("");
+    try {
+      const moved = await bulkMoveStudentsToTeacher(
+        workspaceId,
+        activeYear.id,
+        visibleSelectedIds,
+        targetUid,
+        targetName,
+        targetPeriodNum,
+        demoMode
+      );
+      clearSelection();
+      setRosterActionMsg(
+        `Moved ${moved} student${
+          moved === 1 ? "" : "s"
+        } to ${targetName}${periodNote}.`
+      );
+    } catch (err) {
+      alert("Could not move selected students: " + err.message);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const openMoveStudentModal = (stu) => {
+    const ownerUid = getStudentOwnerUid(stu, workspace);
+    const otherTeachers = activeSchoolTeachers.filter((t) => t.uid !== ownerUid);
+    setMoveModalStudent(stu);
+    setMoveModalTeacherUid(otherTeachers[0]?.uid || ownerUid || "");
+    setMoveModalPeriod(Number(stu.period) || selectedPeriod);
+  };
+
+  const handleConfirmMoveSingleStudent = async (e) => {
+    e.preventDefault();
+    if (!moveModalStudent || !moveModalTeacherUid) return;
+    const targetName = getTeacherLabel(workspace, moveModalTeacherUid);
+    setBulkBusy(true);
+    setRosterActionMsg("");
+    try {
+      await bulkMoveStudentsToTeacher(
+        workspaceId,
+        activeYear.id,
+        [moveModalStudent.id],
+        moveModalTeacherUid,
+        targetName,
+        Number(moveModalPeriod) || Number(moveModalStudent.period) || selectedPeriod,
+        demoMode
+      );
+      setRosterActionMsg(
+        `Moved ${moveModalStudent.firstName} ${moveModalStudent.lastName} to ${targetName} (Period ${moveModalPeriod}).`
+      );
+      setMoveModalStudent(null);
+    } catch (err) {
+      alert("Could not move student: " + err.message);
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   return (
@@ -740,6 +997,14 @@ export default function PeriodRosterManager({
               className="text-xs border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-700 font-semibold px-3 py-1.5 rounded-lg"
             >
               Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleRemoveAllPeriods}
+              disabled={bulkBusy || removableAllPeriodsStudents.length === 0}
+              className="text-xs border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-40 text-red-700 font-semibold px-3 py-1.5 rounded-lg"
+            >
+              Remove All Periods ({removableAllPeriodsStudents.length})
             </button>
           </div>
         </div>
@@ -1552,10 +1817,23 @@ export default function PeriodRosterManager({
       {/* Period Roster Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">
-            {currentPeriodConfig.label} Roster ({filteredStudents.length} /{" "}
-            {periodStudents.length})
-          </h3>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-sm font-bold text-slate-900">
+              {currentPeriodConfig.label} Roster ({filteredStudents.length} /{" "}
+              {periodStudents.length})
+            </h3>
+            {removablePeriodStudents.length > 0 && (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={handleRemoveAllInPeriod}
+                className="text-xs px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-40 text-red-700 font-semibold"
+              >
+                Remove All in {currentPeriodConfig.label} (
+                {removablePeriodStudents.length})
+              </button>
+            )}
+          </div>
 
           <div className="flex flex-wrap gap-2">
             <input
@@ -1591,16 +1869,118 @@ export default function PeriodRosterManager({
           </div>
         </div>
 
+        {rosterActionMsg && (
+          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-xs font-semibold text-emerald-800">
+            <span>✓ {rosterActionMsg}</span>
+            <button
+              type="button"
+              onClick={() => setRosterActionMsg("")}
+              className="text-emerald-700 hover:underline font-bold"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Bulk Selection Action Bar */}
+        {visibleSelectedIds.length > 0 && (
+          <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex items-center gap-2.5">
+              <span className="font-extrabold text-sky-950">
+                {visibleSelectedIds.length} student
+                {visibleSelectedIds.length === 1 ? "" : "s"} selected
+              </span>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="text-sky-700 hover:underline font-semibold"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {activeSchoolTeachers.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 bg-white border border-sky-200 rounded-lg px-2 py-1">
+                  <span className="font-semibold text-slate-600">
+                    Move to:
+                  </span>
+                  <select
+                    aria-label="Select destination teacher"
+                    value={
+                      bulkMoveTeacherUid ||
+                      coTeachers[0]?.uid ||
+                      activeSchoolTeachers[0]?.uid ||
+                      ""
+                    }
+                    onChange={(e) => setBulkMoveTeacherUid(e.target.value)}
+                    className="border border-slate-300 rounded px-2 py-1 text-xs bg-white font-semibold"
+                  >
+                    {activeSchoolTeachers.map((t) => (
+                      <option key={t.uid} value={t.uid}>
+                        {t.name}
+                        {t.uid === currentTeacherUid ? " (Me)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Select destination period"
+                    value={bulkMovePeriod}
+                    onChange={(e) => setBulkMovePeriod(e.target.value)}
+                    className="border border-slate-300 rounded px-2 py-1 text-xs bg-white font-semibold"
+                  >
+                    <option value="">Keep Period</option>
+                    {periodsConfig.map((p) => (
+                      <option key={p.number} value={p.number}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={handleBulkMoveSelected}
+                    className="px-2.5 py-1 rounded-md bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-40 text-white font-bold"
+                  >
+                    {bulkBusy ? "Moving..." : "Move"}
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={handleBulkRemoveSelected}
+                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white font-bold"
+              >
+                {bulkBusy
+                  ? "Removing..."
+                  : `Remove Selected (${visibleSelectedIds.length})`}
+              </button>
+            </div>
+          </div>
+        )}
+
         {filteredStudents.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             No students in {currentPeriodConfig.label} match this filter. Click{" "}
-            <strong>Upload CSV / Bulk Paste</strong> above or add a student manually.
+            <strong>Upload Class List from Aeries</strong> or{" "}
+            <strong>Upload CSV / Bulk Paste</strong> above, or add a student manually.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <th className="py-2.5 pl-4 pr-2 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select all students in ${currentPeriodConfig.label}`}
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      className="w-4 h-4 rounded border-slate-300 text-[#0f4c81] cursor-pointer"
+                    />
+                  </th>
                   <th className="py-2.5 px-4">Student</th>
                   <th className="py-2.5 px-4">Student ID</th>
                   <th className="py-2.5 px-4">Gender</th>
@@ -1614,10 +1994,15 @@ export default function PeriodRosterManager({
                 {filteredStudents.map((stu) => {
                   const isActive = stu.active !== false;
                   const isEditing = editingStudentId === stu.id;
+                  const isSelected = selectedStudentIds.has(stu.id);
+                  const canMoveToOtherTeacher = activeSchoolTeachers.some(
+                    (t) => t.uid !== getStudentOwnerUid(stu, workspace)
+                  );
 
                   if (isEditing) {
                     return (
                       <tr key={stu.id} className="bg-sky-50/60">
+                        <td className="py-2 pl-4 pr-2" />
                         <td className="py-2 px-4">
                           <div className="flex gap-1.5">
                             <input
@@ -1732,8 +2117,19 @@ export default function PeriodRosterManager({
                   return (
                     <tr
                       key={stu.id}
-                      className={!isActive ? "opacity-50 bg-slate-50" : ""}
+                      className={`${!isActive ? "opacity-50 bg-slate-50" : ""} ${
+                        isSelected ? "bg-sky-50/50" : ""
+                      }`}
                     >
+                      <td className="py-2.5 pl-4 pr-2">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${stu.firstName} ${stu.lastName}`}
+                          checked={isSelected}
+                          onChange={() => toggleSelectStudent(stu.id)}
+                          className="w-4 h-4 rounded border-slate-300 text-[#0f4c81] cursor-pointer"
+                        />
+                      </td>
                       <td className="py-2.5 px-4 font-semibold text-[17px] text-slate-900">
                         <div>
                           {stu.lastName}, {stu.firstName}
@@ -1816,6 +2212,15 @@ export default function PeriodRosterManager({
                         </button>
                       </td>
                       <td className="py-2.5 px-4 text-right space-x-2.5 whitespace-nowrap">
+                        {canMoveToOtherTeacher && (
+                          <button
+                            type="button"
+                            onClick={() => openMoveStudentModal(stu)}
+                            className="text-xs text-amber-700 hover:underline font-semibold"
+                          >
+                            Move
+                          </button>
+                        )}
                         {coTeachers.length > 0 && (
                           <button
                             type="button"
@@ -1861,6 +2266,106 @@ export default function PeriodRosterManager({
           </div>
         )}
       </div>
+
+      {/* Move Student to Another Teacher in Same School Modal */}
+      {moveModalStudent && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleConfirmMoveSingleStudent}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Move Student — {moveModalStudent.firstName}{" "}
+                  {moveModalStudent.lastName}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Current Teacher:{" "}
+                  <strong>
+                    {getTeacherLabel(
+                      workspace,
+                      getStudentOwnerUid(moveModalStudent, workspace),
+                      moveModalStudent.teacherName
+                    )}
+                  </strong>{" "}
+                  • Period {moveModalStudent.period}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoveModalStudent(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  New Teacher (Same School)
+                </label>
+                <select
+                  required
+                  value={moveModalTeacherUid}
+                  onChange={(e) => setMoveModalTeacherUid(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  {activeSchoolTeachers.map((t) => (
+                    <option key={t.uid} value={t.uid}>
+                      {t.name}
+                      {t.email ? ` (${t.email})` : ""}
+                      {t.uid === getStudentOwnerUid(moveModalStudent, workspace)
+                        ? " — Current"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Period
+                </label>
+                <select
+                  value={moveModalPeriod}
+                  onChange={(e) => setMoveModalPeriod(Number(e.target.value))}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  {periodsConfig.map((p) => (
+                    <option key={p.number} value={p.number}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                This transfers primary ownership of the student (along with their FitnessGram history) to the selected teacher at{" "}
+                <strong>{workspace?.name || "your school"}</strong>.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setMoveModalStudent(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={bulkBusy || !moveModalTeacherUid}
+                className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {bulkBusy ? "Moving..." : "Move Student"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Individual Student Sharing / Reassign Modal */}
       {shareModalStudent && (

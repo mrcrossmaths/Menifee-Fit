@@ -1660,6 +1660,120 @@ export async function deleteStudent(
   );
 }
 
+export async function bulkDeleteStudents(
+  workspaceId,
+  yearId,
+  studentDocIds = [],
+  demoMode = false
+) {
+  const uniqueIds = Array.from(
+    new Set((studentDocIds || []).map((id) => String(id || "").trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return 0;
+
+  if (demoMode) {
+    const idSet = new Set(uniqueIds);
+    const state = readDemoState();
+    const before = (state.studentsByYear[yearId] || []).length;
+    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).filter(
+      (s) => !idSet.has(s.id)
+    );
+    writeDemoState(state);
+    return Math.max(0, before - state.studentsByYear[yearId].length);
+  }
+
+  for (let i = 0; i < uniqueIds.length; i += 25) {
+    const chunk = uniqueIds.slice(i, i + 25);
+    const batch = writeBatch(db);
+    chunk.forEach((stuId) => {
+      batch.delete(
+        doc(
+          db,
+          "workspaces",
+          workspaceId,
+          "schoolYears",
+          yearId,
+          "students",
+          stuId
+        )
+      );
+    });
+    await batch.commit();
+  }
+  return uniqueIds.length;
+}
+
+export async function bulkMoveStudentsToTeacher(
+  workspaceId,
+  yearId,
+  studentDocIds = [],
+  targetTeacherUid,
+  targetTeacherName = "",
+  targetPeriod = null,
+  demoMode = false
+) {
+  const uniqueIds = Array.from(
+    new Set((studentDocIds || []).map((id) => String(id || "").trim()).filter(Boolean))
+  );
+  if (!targetTeacherUid || uniqueIds.length === 0) return 0;
+
+  const cleanPeriod =
+    targetPeriod !== null && targetPeriod !== undefined && targetPeriod !== ""
+      ? Number(targetPeriod)
+      : null;
+
+  if (demoMode) {
+    const idSet = new Set(uniqueIds);
+    const state = readDemoState();
+    state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map(
+      (s) => {
+        if (!idSet.has(s.id)) return s;
+        const nextShared = (Array.isArray(s.sharedWithUids) ? s.sharedWithUids : []).filter(
+          (id) => id !== targetTeacherUid
+        );
+        return {
+          ...s,
+          teacherUid: targetTeacherUid,
+          teacherName: targetTeacherName || s.teacherName || "",
+          sharedWithUids: nextShared,
+          ...(cleanPeriod ? { period: cleanPeriod } : {}),
+        };
+      }
+    );
+    writeDemoState(state);
+    return uniqueIds.length;
+  }
+
+  for (let i = 0; i < uniqueIds.length; i += 25) {
+    const chunk = uniqueIds.slice(i, i + 25);
+    const batch = writeBatch(db);
+    chunk.forEach((stuId) => {
+      const patch = {
+        teacherUid: targetTeacherUid,
+        teacherName: targetTeacherName || "",
+        sharedWithUids: arrayRemove(targetTeacherUid),
+      };
+      if (cleanPeriod) {
+        patch.period = cleanPeriod;
+      }
+      batch.update(
+        doc(
+          db,
+          "workspaces",
+          workspaceId,
+          "schoolYears",
+          yearId,
+          "students",
+          stuId
+        ),
+        patch
+      );
+    });
+    await batch.commit();
+  }
+  return uniqueIds.length;
+}
+
 // ---------- Activities Operations ----------
 
 export function subscribeActivities(
