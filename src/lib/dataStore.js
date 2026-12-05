@@ -635,6 +635,15 @@ export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {
     throw new Error(`No PE workspace found with code "${cleanCode}".`);
   }
   const wsDoc = snap.docs[0];
+  const wsData = wsDoc.data() || {};
+  if (
+    Array.isArray(wsData.suspendedUids) &&
+    wsData.suspendedUids.includes(user.uid)
+  ) {
+    throw new Error(
+      "Your access to this school workspace has been suspended by the administrator."
+    );
+  }
   const cleanEmail = String(user.email || "").trim().toLowerCase();
   const preferredName =
     user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
@@ -642,8 +651,9 @@ export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {
     teacherUids: arrayUnion(user.uid),
     ...(cleanEmail ? { [`teacherEmails.${user.uid}`]: cleanEmail } : {}),
     [`teacherNames.${user.uid}`]: preferredName,
+    lastJoinedWithCode: cleanCode,
   });
-  return { id: wsDoc.id, ...wsDoc.data() };
+  return { id: wsDoc.id, ...wsData };
 }
 
 export function subscribeWorkspace(workspaceId, callback, demoMode = false) {

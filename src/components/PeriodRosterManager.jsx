@@ -8,7 +8,12 @@ import {
   updateSchoolYear,
   updateStudent,
 } from "../lib/dataStore";
-import { parseRosterText, SAMPLE_ROSTER_CSV } from "../lib/csvParser";
+import {
+  isAeriesClassListText,
+  parseAeriesClassList,
+  parseRosterText,
+  SAMPLE_ROSTER_CSV,
+} from "../lib/csvParser";
 import { PERIOD_NUMBERS } from "../lib/defaults";
 import { downloadCsv, normalizeGender, normalizeGrade } from "../lib/formatters";
 import {
@@ -32,6 +37,7 @@ export default function PeriodRosterManager({
   demoMode = false,
 }) {
   const fileInputRef = useRef(null);
+  const aeriesFileInputRef = useRef(null);
 
   // Single student form
   const [firstName, setFirstName] = useState("");
@@ -42,12 +48,21 @@ export default function PeriodRosterManager({
   const [group, setGroup] = useState("");
   const [savingSingle, setSavingSingle] = useState(false);
 
-  // Upload / Bulk import state
-  const [showImporter, setShowImporter] = useState(false);
+  // Upload / Bulk import state ("": hidden, "aeries": Aeries multi-period, "csv": single-period CSV/paste)
+  const [importMode, setImportMode] = useState("");
   const [rawImportText, setRawImportText] = useState("");
   const [importFilename, setImportFilename] = useState("");
   const [importing, setImporting] = useState(false);
   const [importFeedback, setImportFeedback] = useState("");
+
+  // Aeries multi-period import state
+  const [rawAeriesText, setRawAeriesText] = useState("");
+  const [aeriesFilename, setAeriesFilename] = useState("");
+  const [aeriesSelectedKeys, setAeriesSelectedKeys] = useState({});
+  const [aeriesTargetPeriods, setAeriesTargetPeriods] = useState({});
+  const [aeriesExpandedSection, setAeriesExpandedSection] = useState("");
+  const [importingAeries, setImportingAeries] = useState(false);
+  const [aeriesAutoSwitched, setAeriesAutoSwitched] = useState(false);
 
   // Period label & group management
   const [editingPeriodLabel, setEditingPeriodLabel] = useState(false);
@@ -169,6 +184,47 @@ export default function PeriodRosterManager({
     }
     return parseRosterText(rawImportText);
   }, [rawImportText]);
+
+  const parsedAeries = useMemo(() => {
+    if (!rawAeriesText.trim()) {
+      return {
+        isAeries: false,
+        meta: { schoolName: "", schoolYear: "", reportDate: "", teacher: "" },
+        sections: [],
+        totalStudents: 0,
+        warnings: [],
+      };
+    }
+    return parseAeriesClassList(rawAeriesText);
+  }, [rawAeriesText]);
+
+  const aeriesSelectionSummary = useMemo(() => {
+    const selectedSections = parsedAeries.sections.filter((sec) => {
+      if (aeriesSelectedKeys[sec.key] !== undefined) {
+        return Boolean(aeriesSelectedKeys[sec.key]);
+      }
+      return sec.period !== null && PERIOD_NUMBERS.includes(sec.period);
+    });
+    const periodSet = new Set();
+    let studentCount = 0;
+    selectedSections.forEach((sec) => {
+      const target =
+        aeriesTargetPeriods[sec.key] !== undefined
+          ? Number(aeriesTargetPeriods[sec.key])
+          : sec.period !== null && PERIOD_NUMBERS.includes(sec.period)
+          ? sec.period
+          : Number(selectedPeriod);
+      if (PERIOD_NUMBERS.includes(target)) {
+        periodSet.add(target);
+        studentCount += sec.students.length;
+      }
+    });
+    return {
+      selectedSections,
+      periodCount: periodSet.size,
+      studentCount,
+    };
+  }, [parsedAeries.sections, aeriesSelectedKeys, aeriesTargetPeriods, selectedPeriod]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -324,11 +380,132 @@ export default function PeriodRosterManager({
     }
   };
 
+  const loadAeriesText = (text, filename = "", autoSwitched = false) => {
+    const parsed = parseAeriesClassList(text);
+    const nextSelected = {};
+    const nextTargets = {};
+    parsed.sections.forEach((sec) => {
+      const validPeriod =
+        sec.period !== null && PERIOD_NUMBERS.includes(sec.period);
+      nextSelected[sec.key] = validPeriod;
+      nextTargets[sec.key] = validPeriod ? sec.period : Number(selectedPeriod);
+    });
+    setRawAeriesText(text);
+    setAeriesFilename(filename);
+    setAeriesSelectedKeys(nextSelected);
+    setAeriesTargetPeriods(nextTargets);
+    setAeriesExpandedSection("");
+    setAeriesAutoSwitched(autoSwitched);
+    setImportFeedback("");
+  };
+
+  const handleAeriesFileUpload = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      loadAeriesText(String(reader.result || ""), file.name, false);
+    };
+    reader.onerror = () => alert("Could not read that file.");
+    reader.readAsText(file);
+  };
+
+  const handleCommitAeriesImport = async () => {
+    const sectionsToImport = parsedAeries.sections.filter((sec) =>
+      aeriesSelectedKeys[sec.key] !== undefined
+        ? Boolean(aeriesSelectedKeys[sec.key])
+        : sec.period !== null && PERIOD_NUMBERS.includes(sec.period)
+    );
+    if (sectionsToImport.length === 0) {
+      alert("Select at least one period to import.");
+      return;
+    }
+
+    // Group students by target period (1-6) in case multiple sections map to one period
+    const rowsByPeriod = new Map();
+    sectionsToImport.forEach((sec) => {
+      const targetPeriod =
+        aeriesTargetPeriods[sec.key] !== undefined
+          ? Number(aeriesTargetPeriods[sec.key])
+          : sec.period !== null && PERIOD_NUMBERS.includes(sec.period)
+          ? sec.period
+          : Number(selectedPeriod);
+      if (!PERIOD_NUMBERS.includes(targetPeriod)) return;
+      if (!rowsByPeriod.has(targetPeriod)) {
+        rowsByPeriod.set(targetPeriod, []);
+      }
+      rowsByPeriod.get(targetPeriod).push(...sec.students);
+    });
+
+    if (rowsByPeriod.size === 0) {
+      alert("Select a valid target period (1–6) for at least one section.");
+      return;
+    }
+
+    setImportingAeries(true);
+    setImportFeedback("");
+    try {
+      const allStudentsList = Array.isArray(students) ? students : [];
+      let totalAdded = 0;
+      let totalUpdated = 0;
+      const periodSummaries = [];
+      const sortedPeriods = Array.from(rowsByPeriod.keys()).sort((a, b) => a - b);
+
+      for (const pNum of sortedPeriods) {
+        const rows = rowsByPeriod.get(pNum);
+        const existingOwnedInPeriod = allStudentsList.filter(
+          (s) =>
+            Number(s.period) === pNum &&
+            isStudentOwnedBy(s, currentTeacherUid, workspace)
+        );
+        const { addedCount, updatedCount } = await bulkImportStudents(
+          workspaceId,
+          activeYear.id,
+          pNum,
+          rows,
+          existingOwnedInPeriod,
+          demoMode,
+          { uid: currentTeacherUid, name: currentTeacherName }
+        );
+        totalAdded += addedCount;
+        totalUpdated += updatedCount;
+        periodSummaries.push(`P${pNum}: ${addedCount + updatedCount}`);
+      }
+
+      setImportFeedback(
+        `Imported Aeries Class List across ${sortedPeriods.length} period${
+          sortedPeriods.length === 1 ? "" : "s"
+        }: ${totalAdded} added${
+          totalUpdated > 0 ? `, ${totalUpdated} existing updated by Student ID` : ""
+        } (${periodSummaries.join(", ")}).`
+      );
+      setRawAeriesText("");
+      setAeriesFilename("");
+      setAeriesSelectedKeys({});
+      setAeriesTargetPeriods({});
+      setAeriesExpandedSection("");
+      setAeriesAutoSwitched(false);
+      setImportMode("");
+      if (sortedPeriods.length > 0 && onSelectPeriod) {
+        onSelectPeriod(sortedPeriods[0]);
+      }
+    } catch (err) {
+      alert("Aeries roster import failed: " + err.message);
+    } finally {
+      setImportingAeries(false);
+    }
+  };
+
   const handleFileUpload = (file) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      setRawImportText(String(reader.result || ""));
+      const text = String(reader.result || "");
+      if (isAeriesClassListText(text)) {
+        loadAeriesText(text, file.name, true);
+        setImportMode("aeries");
+        return;
+      }
+      setRawImportText(text);
       setImportFilename(file.name);
       setImportFeedback("");
     };
@@ -757,7 +934,7 @@ export default function PeriodRosterManager({
         </div>
       </div>
 
-      {/* Upload CSV / Paste Roster Card */}
+      {/* Upload Aeries Class List / CSV / Paste Roster Card */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -765,25 +942,362 @@ export default function PeriodRosterManager({
               Upload Class Roster — {currentPeriodConfig.label}
             </h3>
             <p className="text-xs text-slate-500">
-              Upload a CSV file or paste directly from Excel, Google Sheets, or Aeries (First Name, Last Name, Student ID, Gender, Grade Level).
+              Upload an <strong>Aeries Class List (.txt)</strong> to import all periods at once, or upload/paste a single-period CSV.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowImporter((v) => !v)}
-            className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
-          >
-            {showImporter ? "Hide Roster Uploader" : "Upload CSV / Bulk Paste"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setImportMode((m) => (m === "aeries" ? "" : "aeries"))
+              }
+              className={`text-xs font-bold px-3.5 py-2 rounded-lg transition ${
+                importMode === "aeries"
+                  ? "bg-emerald-800 text-white"
+                  : "bg-emerald-700 hover:bg-emerald-800 text-white"
+              }`}
+            >
+              {importMode === "aeries"
+                ? "Hide Aeries Uploader"
+                : "Upload Class List from Aeries"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportMode((m) => (m === "csv" ? "" : "csv"))}
+              className={`text-xs font-semibold px-3.5 py-2 rounded-lg transition ${
+                importMode === "csv"
+                  ? "bg-[#0c3e69] text-white"
+                  : "bg-[#0f4c81] hover:bg-[#0c3e69] text-white"
+              }`}
+            >
+              {importMode === "csv"
+                ? "Hide CSV Uploader"
+                : "Upload CSV / Bulk Paste"}
+            </button>
+          </div>
         </div>
 
         {importFeedback && (
           <div className="text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-lg">
-            {importFeedback}
+            ✓ {importFeedback}
           </div>
         )}
 
-        {showImporter && (
+        {importMode === "aeries" && (
+          <div className="border-t border-slate-200 pt-4 space-y-4">
+            <div className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 space-y-1.5 text-xs text-sky-950">
+              <div className="font-bold flex items-center justify-between gap-2">
+                <span>How to export your Class List from Aeries (All Periods in One File)</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-100 text-sky-800">
+                  Periods 1–6 Auto-Detected
+                </span>
+              </div>
+              <ol className="list-decimal list-inside space-y-0.5 text-sky-900">
+                <li>
+                  In <strong>Aeries</strong>, go to <strong>Reports → Class List by Section</strong>.
+                </li>
+                <li>
+                  Select <strong>Text File</strong> (or comma-delimited <code>.txt</code> / <code>.csv</code>) as the export format and run the report.
+                </li>
+                <li>
+                  Upload that downloaded file below—Menifee-Fit automatically reads each <strong>Period</strong>, splits <code>Last, First</code> names, and maps <strong>Student ID, Grade, and Gender</strong>.
+                </li>
+              </ol>
+            </div>
+
+            {aeriesAutoSwitched && (
+              <div className="text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2">
+                Aeries &ldquo;Class List by Section&rdquo; format detected—all periods are ready to review below.
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div className="md:col-span-5">
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) handleAeriesFileUpload(file);
+                  }}
+                  className="border-2 border-dashed border-emerald-300 rounded-xl p-5 text-center bg-emerald-50/40 hover:bg-emerald-50 transition flex flex-col items-center justify-center gap-2 h-full"
+                >
+                  <p className="text-sm font-bold text-slate-800">
+                    Drop Aeries Class List (.txt / .csv)
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Imports all sections &amp; periods in one upload
+                  </p>
+                  <input
+                    ref={aeriesFileInputRef}
+                    type="file"
+                    accept=".txt,.csv,text/plain,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) handleAeriesFileUpload(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => aeriesFileInputRef.current?.click()}
+                    className="mt-1 text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-lg shadow-xs"
+                  >
+                    Choose Aeries File
+                  </button>
+                  {aeriesFilename && (
+                    <span className="text-xs text-emerald-800 font-semibold">
+                      Loaded: {aeriesFilename}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="md:col-span-7 space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Or Paste Aeries Class List Text Directly
+                </label>
+                <textarea
+                  rows={6}
+                  value={rawAeriesText}
+                  onChange={(e) => loadAeriesText(e.target.value, aeriesFilename, false)}
+                  placeholder={
+                    '2026-2027,Class List by Section,Page 1\nSection:,0082,Period:,6,Semester:,Y,Course: PE 8\n"Teacher: Cross, R",Room:,203,Primary Class:,No\nStu Id,Student Name,Grade,Gndr\n201620493,"Bambao, Aubree",8,F'
+                  }
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {rawAeriesText.trim() && !parsedAeries.isAeries && (
+              <div className="text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3">
+                No Aeries <strong>Class List by Section</strong> sections were detected in that file. Make sure you exported <em>Class List by Section</em> as a text/CSV file from Aeries, or use <strong>Upload CSV / Bulk Paste</strong> for a standard spreadsheet.
+              </div>
+            )}
+
+            {parsedAeries.warnings.length > 0 && (
+              <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2.5 space-y-1">
+                {parsedAeries.warnings.slice(0, 6).map((w, i) => (
+                  <div key={i}>{w}</div>
+                ))}
+              </div>
+            )}
+
+            {parsedAeries.sections.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-slate-900">
+                      Found {parsedAeries.totalStudents} student(s) across{" "}
+                      {parsedAeries.sections.length} section
+                      {parsedAeries.sections.length === 1 ? "" : "s"}
+                      {parsedAeries.meta.schoolYear
+                        ? ` (${parsedAeries.meta.schoolYear})`
+                        : ""}
+                    </div>
+                    <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">
+                      {parsedAeries.meta.schoolName && (
+                        <span>School: {parsedAeries.meta.schoolName}</span>
+                      )}
+                      {parsedAeries.meta.teacher && (
+                        <span>Teacher: {parsedAeries.meta.teacher}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRawAeriesText("");
+                        setAeriesFilename("");
+                        setAeriesSelectedKeys({});
+                        setAeriesTargetPeriods({});
+                        setAeriesExpandedSection("");
+                        setAeriesAutoSwitched(false);
+                      }}
+                      className="text-xs border border-slate-300 bg-white px-3 py-1.5 rounded-lg text-slate-600 font-semibold"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        importingAeries ||
+                        aeriesSelectionSummary.studentCount === 0
+                      }
+                      onClick={handleCommitAeriesImport}
+                      className="text-xs bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white px-4 py-1.5 rounded-lg font-bold"
+                    >
+                      {importingAeries
+                        ? "Importing Periods..."
+                        : `Import ${aeriesSelectionSummary.studentCount} Student(s) into ${aeriesSelectionSummary.periodCount} Period${
+                            aeriesSelectionSummary.periodCount === 1 ? "" : "s"
+                          }`}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {parsedAeries.sections.map((sec) => {
+                    const isChecked =
+                      aeriesSelectedKeys[sec.key] !== undefined
+                        ? Boolean(aeriesSelectedKeys[sec.key])
+                        : sec.period !== null &&
+                          PERIOD_NUMBERS.includes(sec.period);
+                    const targetPeriod =
+                      aeriesTargetPeriods[sec.key] !== undefined
+                        ? Number(aeriesTargetPeriods[sec.key])
+                        : sec.period !== null &&
+                          PERIOD_NUMBERS.includes(sec.period)
+                        ? sec.period
+                        : Number(selectedPeriod);
+                    const femaleCount = sec.students.filter(
+                      (s) => s.gender === "Female"
+                    ).length;
+                    const maleCount = sec.students.filter(
+                      (s) => s.gender === "Male"
+                    ).length;
+                    const isExpanded = aeriesExpandedSection === sec.key;
+
+                    return (
+                      <div
+                        key={sec.key}
+                        className={`border rounded-xl overflow-hidden transition ${
+                          isChecked
+                            ? "border-emerald-300 bg-white"
+                            : "border-slate-200 bg-slate-50 opacity-75"
+                        }`}
+                      >
+                        <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2.5 cursor-pointer min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) =>
+                                setAeriesSelectedKeys((prev) => ({
+                                  ...prev,
+                                  [sec.key]: e.target.checked,
+                                }))
+                              }
+                              className="w-4 h-4 rounded border-slate-300 text-emerald-700"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="font-extrabold text-slate-900">
+                                  Period {sec.period ?? (sec.periodRaw || "?")}
+                                </span>
+                                {sec.course && (
+                                  <span className="font-semibold text-slate-700">
+                                    • {sec.course}
+                                  </span>
+                                )}
+                                {sec.section && (
+                                  <span className="text-[11px] font-mono text-slate-500">
+                                    Sec {sec.section}
+                                  </span>
+                                )}
+                                {sec.room && (
+                                  <span className="text-[11px] text-slate-500">
+                                    Rm {sec.room}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                <strong className="text-slate-700">
+                                  {sec.students.length} students
+                                </strong>{" "}
+                                ({femaleCount}F / {maleCount}M)
+                                {sec.period !== null &&
+                                  !PERIOD_NUMBERS.includes(sec.period) && (
+                                    <span className="ml-1.5 text-amber-700 font-semibold">
+                                      • Period {sec.period} is outside 1–6 (choose target period to import)
+                                    </span>
+                                  )}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                              <span>Import to:</span>
+                              <select
+                                value={targetPeriod}
+                                onChange={(e) =>
+                                  setAeriesTargetPeriods((prev) => ({
+                                    ...prev,
+                                    [sec.key]: Number(e.target.value),
+                                  }))
+                                }
+                                className="border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white font-semibold text-slate-800"
+                              >
+                                {periodsConfig.map((p) => (
+                                  <option key={p.number} value={p.number}>
+                                    {p.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAeriesExpandedSection((cur) =>
+                                  cur === sec.key ? "" : sec.key
+                                )
+                              }
+                              className="text-xs font-semibold text-sky-700 hover:underline px-1.5"
+                            >
+                              {isExpanded ? "Hide Students" : "Preview"}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="border-t border-slate-200 max-h-52 overflow-auto">
+                            <table className="w-full text-left text-xs border-collapse">
+                              <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase sticky top-0">
+                                <tr>
+                                  <th className="py-1.5 px-3">First Name</th>
+                                  <th className="py-1.5 px-3">Last Name</th>
+                                  <th className="py-1.5 px-3">Student ID</th>
+                                  <th className="py-1.5 px-3">Gender</th>
+                                  <th className="py-1.5 px-3">Grade</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {sec.students.map((stu, idx) => (
+                                  <tr key={stu.studentId || idx}>
+                                    <td className="py-1 px-3 font-medium">
+                                      {stu.firstName}
+                                    </td>
+                                    <td className="py-1 px-3 font-medium">
+                                      {stu.lastName}
+                                    </td>
+                                    <td className="py-1 px-3 font-mono text-slate-600">
+                                      {stu.studentId || "—"}
+                                    </td>
+                                    <td className="py-1 px-3">
+                                      {stu.gender || "—"}
+                                    </td>
+                                    <td className="py-1 px-3">
+                                      {stu.gradeLevel || "—"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {importMode === "csv" && (
           <div className="border-t border-slate-200 pt-4 space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
               <div className="md:col-span-5">
@@ -836,7 +1350,13 @@ export default function PeriodRosterManager({
                   rows={6}
                   value={rawImportText}
                   onChange={(e) => {
-                    setRawImportText(e.target.value);
+                    const val = e.target.value;
+                    if (isAeriesClassListText(val)) {
+                      loadAeriesText(val, "", true);
+                      setImportMode("aeries");
+                      return;
+                    }
+                    setRawImportText(val);
                     setImportFeedback("");
                   }}
                   placeholder={
