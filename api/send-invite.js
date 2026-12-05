@@ -104,12 +104,15 @@ async function fetchResendEmailDetails(resendKey, emailId) {
   );
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
+    const rawMsg = String(data?.message || "");
+    const restrictedKey = /restricted to only send emails/i.test(rawMsg);
     return {
       ok: false,
       statusCode: resp.status,
-      error:
-        data?.message ||
-        `Resend status lookup failed (HTTP ${resp.status}).`,
+      restrictedKey,
+      error: restrictedKey
+        ? 'Your Resend API key is set to "Sending access" only. The email was accepted by Resend, but live delivery status checks require a "Full access" API key in Resend.'
+        : rawMsg || `Resend status lookup failed (HTTP ${resp.status}).`,
     };
   }
   return {
@@ -158,6 +161,7 @@ export default async function handler(req, res) {
         ok: false,
         provider: "resend",
         id: emailId,
+        restrictedKey: Boolean(lookup.restrictedKey),
         checkedAt,
         error: lookup.error,
       });

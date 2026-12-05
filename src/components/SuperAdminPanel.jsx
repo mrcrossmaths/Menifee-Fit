@@ -210,11 +210,17 @@ export default function SuperAdminPanel({
       const logs = ws.inviteEmailLogs || {};
       Object.entries(logs).forEach(([k, log]) => {
         const st = String(log?.lastEvent || log?.status || "").toLowerCase();
+        const isSendOnlyKeyNote =
+          Boolean(log?.resendId) &&
+          /sending access|restricted to only send emails/i.test(
+            String(log?.error || "")
+          );
         if (
-          st === "bounced" ||
-          st === "complained" ||
-          st === "failed" ||
-          Boolean(log?.error)
+          !isSendOnlyKeyNote &&
+          (st === "bounced" ||
+            st === "complained" ||
+            st === "failed" ||
+            Boolean(log?.error))
         ) {
           alerts.push(`${ws.id}:err:${k}:${st}:${log?.checkedAt || log?.sentAt || ""}`);
         }
@@ -430,6 +436,7 @@ export default function SuperAdminPanel({
     schoolName = "",
     resendId = "",
     existingSentAt = "",
+    existingStatus = "sent",
   }) => {
     const cleanEmail = String(toEmail || "").trim().toLowerCase();
     const checkKey = `${workspaceId}:${cleanEmail}:${resendId}`;
@@ -441,13 +448,19 @@ export default function SuperAdminPanel({
         demoMode,
       });
 
+      // Preserve "sent" / prior status when a status lookup fails (e.g., send-only API key)
+      // because having a resendId means Resend already accepted the email for delivery.
+      const preservedStatus =
+        existingStatus && existingStatus !== "failed" ? existingStatus : "sent";
       const updatedLog = {
         toEmail: cleanEmail,
         workspaceId,
         schoolName,
         provider: "resend",
-        status: res.ok ? res.status || "sent" : "failed",
-        lastEvent: res.ok ? res.lastEvent || res.status || "sent" : "failed",
+        status: res.ok ? res.status || "sent" : preservedStatus,
+        lastEvent: res.ok
+          ? res.lastEvent || res.status || "sent"
+          : preservedStatus,
         resendId,
         sentAt: (res.ok && res.sentAt) || existingSentAt || new Date().toISOString(),
         checkedAt: res.checkedAt || new Date().toISOString(),
@@ -473,6 +486,7 @@ export default function SuperAdminPanel({
       } else {
         setStatusMsg("");
       }
+      scrollEmailBannerIntoView();
     } finally {
       setCheckingStatusKey("");
     }
@@ -960,6 +974,11 @@ export default function SuperAdminPanel({
         {/* Latest Resend / Email Delivery Status Card */}
         {latestEmailStatus && (() => {
           const meta = getEmailStatusMeta(latestEmailStatus);
+          const isSendOnlyNote =
+            Boolean(latestEmailStatus.resendId) &&
+            /sending access|restricted to only send emails/i.test(
+              String(latestEmailStatus.error || "")
+            );
           const isChecking =
             checkingStatusKey ===
             `${latestEmailStatus.workspaceId || ""}:${
@@ -968,7 +987,9 @@ export default function SuperAdminPanel({
           return (
             <div
               className={`rounded-2xl border p-4 space-y-2 ${
-                meta.isError || latestEmailStatus.error
+                isSendOnlyNote
+                  ? "bg-amber-50 border-amber-300"
+                  : meta.isError || latestEmailStatus.error
                   ? "bg-red-50 border-red-200"
                   : "bg-white border-slate-200 shadow-2xs"
               }`}
@@ -1003,6 +1024,9 @@ export default function SuperAdminPanel({
                             schoolName: latestEmailStatus.schoolName,
                             resendId: latestEmailStatus.resendId,
                             existingSentAt: latestEmailStatus.sentAt,
+                            existingStatus:
+                              latestEmailStatus.lastEvent ||
+                              latestEmailStatus.status,
                           })
                         }
                         className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-bold disabled:opacity-50"
@@ -1021,8 +1045,15 @@ export default function SuperAdminPanel({
               </div>
 
               {latestEmailStatus.error && (
-                <div className="text-xs font-semibold text-red-800 bg-white/80 border border-red-200 rounded-lg px-3 py-2">
-                  Error: {latestEmailStatus.error}
+                <div
+                  className={`text-xs font-semibold rounded-lg px-3 py-2 border ${
+                    isSendOnlyNote
+                      ? "text-amber-950 bg-white/80 border-amber-300"
+                      : "text-red-800 bg-white/80 border-red-200"
+                  }`}
+                >
+                  {isSendOnlyNote ? "Note: " : "Error: "}
+                  {latestEmailStatus.error}
                 </div>
               )}
 
@@ -1807,6 +1838,8 @@ export default function SuperAdminPanel({
                                           schoolName: ws.name,
                                           resendId: emailLog.resendId,
                                           existingSentAt: emailLog.sentAt,
+                                          existingStatus:
+                                            emailLog.lastEvent || emailLog.status,
                                         })
                                       }
                                       className="text-[#0f4c81] hover:underline font-bold disabled:opacity-50"

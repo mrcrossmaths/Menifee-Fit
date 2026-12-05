@@ -193,6 +193,7 @@ export async function checkResendEmailStatus({
         ok: false,
         provider: data?.provider || "resend",
         id: cleanId,
+        restrictedKey: Boolean(data?.restrictedKey),
         checkedAt: data?.checkedAt || nowIso,
         error: data?.error || "Could not retrieve delivery status from Resend.",
       };
