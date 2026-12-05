@@ -36,6 +36,7 @@ export default function PeriodRosterManager({
   onSelectPeriod,
   currentTeacherUid = "",
   currentTeacherName = "",
+  isSuperAdmin = false,
   demoMode = false,
 }) {
   const fileInputRef = useRef(null);
@@ -278,11 +279,6 @@ export default function PeriodRosterManager({
   const allFilteredSelected =
     filteredStudents.length > 0 &&
     visibleSelectedIds.length === filteredStudents.length;
-
-  const removablePeriodStudents = useMemo(
-    () => (rosterScope === "mine" ? myOwnedPeriodStudents : periodStudents),
-    [rosterScope, myOwnedPeriodStudents, periodStudents]
-  );
 
   const removableAllPeriodsStudents = useMemo(
     () => (rosterScope === "mine" ? myOwnedAllStudents : scopedAllStudents),
@@ -772,41 +768,6 @@ export default function PeriodRosterManager({
       );
     } catch (err) {
       alert("Could not remove selected students: " + err.message);
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleRemoveAllInPeriod = async () => {
-    if (removablePeriodStudents.length === 0) return;
-    const scopeText =
-      rosterScope === "mine"
-        ? `all ${removablePeriodStudents.length} of your student(s)`
-        : `all ${removablePeriodStudents.length} student(s) in this view`;
-    if (
-      !confirm(
-        `Permanently remove ${scopeText} from ${currentPeriodConfig.label}?\n\nExisting recorded activity history is preserved, but these students will be deleted from ${currentPeriodConfig.label}.`
-      )
-    ) {
-      return;
-    }
-    setBulkBusy(true);
-    setRosterActionMsg("");
-    try {
-      const removed = await bulkDeleteStudents(
-        workspaceId,
-        activeYear.id,
-        removablePeriodStudents.map((s) => s.id),
-        demoMode
-      );
-      clearSelection();
-      setRosterActionMsg(
-        `Removed all ${removed} student${removed === 1 ? "" : "s"} from ${
-          currentPeriodConfig.label
-        }.`
-      );
-    } catch (err) {
-      alert("Could not remove all students in period: " + err.message);
     } finally {
       setBulkBusy(false);
     }
@@ -1817,23 +1778,10 @@ export default function PeriodRosterManager({
       {/* Period Roster Table */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="text-sm font-bold text-slate-900">
-              {currentPeriodConfig.label} Roster ({filteredStudents.length} /{" "}
-              {periodStudents.length})
-            </h3>
-            {removablePeriodStudents.length > 0 && (
-              <button
-                type="button"
-                disabled={bulkBusy}
-                onClick={handleRemoveAllInPeriod}
-                className="text-xs px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-40 text-red-700 font-semibold"
-              >
-                Remove All in {currentPeriodConfig.label} (
-                {removablePeriodStudents.length})
-              </button>
-            )}
-          </div>
+          <h3 className="text-sm font-bold text-slate-900">
+            {currentPeriodConfig.label} Roster ({filteredStudents.length} /{" "}
+            {periodStudents.length})
+          </h3>
 
           <div className="flex flex-wrap gap-2">
             <input
@@ -2114,6 +2062,23 @@ export default function PeriodRosterManager({
                     );
                   }
 
+                  const isOwnedByMe = isStudentOwnedBy(
+                    stu,
+                    currentTeacherUid,
+                    workspace
+                  );
+                  const isSharedWithMe = isStudentSharedWith(
+                    stu,
+                    currentTeacherUid,
+                    workspace
+                  );
+                  const isSharedOut =
+                    isOwnedByMe &&
+                    Array.isArray(stu.sharedWithUids) &&
+                    stu.sharedWithUids.length > 0;
+                  const showTeacherBadge =
+                    isSuperAdmin || rosterScope === "school" || !isOwnedByMe;
+
                   return (
                     <tr
                       key={stu.id}
@@ -2134,27 +2099,29 @@ export default function PeriodRosterManager({
                         <div>
                           {stu.lastName}, {stu.firstName}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                            {getTeacherLabel(
-                              workspace,
-                              getStudentOwnerUid(stu, workspace),
-                              stu.teacherName
+                        {(showTeacherBadge || isSharedWithMe || isSharedOut) && (
+                          <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                            {showTeacherBadge && (
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                                {getTeacherLabel(
+                                  workspace,
+                                  getStudentOwnerUid(stu, workspace),
+                                  stu.teacherName
+                                )}
+                              </span>
                             )}
-                          </span>
-                          {isStudentSharedWith(stu, currentTeacherUid, workspace) && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
-                              Shared With Me
-                            </span>
-                          )}
-                          {isStudentOwnedBy(stu, currentTeacherUid, workspace) &&
-                            Array.isArray(stu.sharedWithUids) &&
-                            stu.sharedWithUids.length > 0 && (
+                            {isSharedWithMe && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">
+                                Shared With Me
+                              </span>
+                            )}
+                            {isSharedOut && (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
                                 Shared ({stu.sharedWithUids.length})
                               </span>
                             )}
-                        </div>
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
                         {stu.studentId || "—"}

@@ -1942,6 +1942,7 @@ export default function App() {
             onSelectPeriod={setSelectedPeriod}
             currentTeacherUid={currentTeacherUid}
             currentTeacherName={currentTeacherName}
+            isSuperAdmin={isSuperAdmin}
             demoMode={demoMode}
           />
         )}
