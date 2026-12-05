@@ -54,6 +54,13 @@ export default function SuperAdminPanel({
   const [users, setUsers] = useState([]);
   const [accountRequests, setAccountRequests] = useState([]);
   const [openFeedbackCount, setOpenFeedbackCount] = useState(0);
+  const [openSections, setOpenSections] = useState({
+    requests: false,
+    feedback: false,
+    createSchool: false,
+    schools: false,
+    users: false,
+  });
   const [showPastRequests, setShowPastRequests] = useState(false);
   const [requestSchoolDrafts, setRequestSchoolDrafts] = useState({});
   const [processingReqId, setProcessingReqId] = useState("");
@@ -357,8 +364,35 @@ export default function SuperAdminPanel({
     }
   };
 
+  const toggleSection = (key) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const setAllSectionsOpen = (shouldOpen) => {
+    setOpenSections({
+      requests: shouldOpen,
+      feedback: shouldOpen,
+      createSchool: shouldOpen,
+      schools: shouldOpen,
+      users: shouldOpen,
+    });
+  };
+
+  const jumpToSection = (key, elementId) => {
+    setOpenSections((prev) => ({ ...prev, [key]: true }));
+    requestAnimationFrame(() => {
+      const el = document.getElementById(elementId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  };
+
+  const allSectionsOpen = Object.values(openSections).every(Boolean);
+  const anySectionOpen = Object.values(openSections).some(Boolean);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Banner */}
       <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -373,11 +407,13 @@ export default function SuperAdminPanel({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <div
-            className={`rounded-xl px-3.5 py-2 text-center ${
+          <button
+            type="button"
+            onClick={() => jumpToSection("requests", "admin-section-requests")}
+            className={`rounded-xl px-3.5 py-2 text-center transition cursor-pointer ${
               pendingRequests.length > 0
-                ? "bg-amber-400 text-slate-950"
-                : "bg-white/10 text-white"
+                ? "bg-amber-400 text-slate-950 hover:bg-amber-300"
+                : "bg-white/10 text-white hover:bg-white/20"
             }`}
           >
             <div className="text-lg font-extrabold">{pendingRequests.length}</div>
@@ -390,10 +426,11 @@ export default function SuperAdminPanel({
             >
               Pending Requests
             </div>
-          </div>
-          <a
-            href="#admin-feedback-inbox"
-            className={`rounded-xl px-3.5 py-2 text-center transition ${
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToSection("feedback", "admin-feedback-inbox")}
+            className={`rounded-xl px-3.5 py-2 text-center transition cursor-pointer ${
               openFeedbackCount > 0
                 ? "bg-sky-400 text-slate-950 hover:bg-sky-300"
                 : "bg-white/10 text-white hover:bg-white/20"
@@ -409,17 +446,154 @@ export default function SuperAdminPanel({
             >
               Open Feedback
             </div>
-          </a>
-          <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToSection("schools", "admin-section-schools")}
+            className="bg-white/10 hover:bg-white/20 rounded-xl px-3.5 py-2 text-center transition cursor-pointer"
+          >
             <div className="text-lg font-extrabold">{workspaces.length}</div>
             <div className="text-slate-300">Schools</div>
-          </div>
-          <div className="bg-white/10 rounded-xl px-3.5 py-2 text-center">
+          </button>
+          <button
+            type="button"
+            onClick={() => jumpToSection("users", "admin-section-users")}
+            className="bg-white/10 hover:bg-white/20 rounded-xl px-3.5 py-2 text-center transition cursor-pointer"
+          >
             <div className="text-lg font-extrabold">{users.length}</div>
             <div className="text-slate-300">Users</div>
-          </div>
+          </button>
         </div>
       </div>
+
+      {/* Quick Section Jump Links Bar */}
+      <nav
+        aria-label="Super Admin sections"
+        className="bg-white rounded-2xl shadow-xs border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+            Jump to:
+          </span>
+          <a
+            href="#admin-section-requests"
+            onClick={(e) => {
+              e.preventDefault();
+              jumpToSection("requests", "admin-section-requests");
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+              openSections.requests
+                ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>Teacher Requests</span>
+            {pendingRequests.length > 0 && (
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                  openSections.requests
+                    ? "bg-amber-300 text-slate-950"
+                    : "bg-amber-100 text-amber-900"
+                }`}
+              >
+                {pendingRequests.length}
+              </span>
+            )}
+          </a>
+
+          <a
+            href="#admin-feedback-inbox"
+            onClick={(e) => {
+              e.preventDefault();
+              jumpToSection("feedback", "admin-feedback-inbox");
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+              openSections.feedback
+                ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>Feedback Inbox</span>
+            {openFeedbackCount > 0 && (
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                  openSections.feedback
+                    ? "bg-sky-200 text-slate-950"
+                    : "bg-sky-100 text-sky-900"
+                }`}
+              >
+                {openFeedbackCount}
+              </span>
+            )}
+          </a>
+
+          <a
+            href="#admin-section-create-school"
+            onClick={(e) => {
+              e.preventDefault();
+              jumpToSection("createSchool", "admin-section-create-school");
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+              openSections.createSchool
+                ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>Create School</span>
+          </a>
+
+          <a
+            href="#admin-section-schools"
+            onClick={(e) => {
+              e.preventDefault();
+              jumpToSection("schools", "admin-section-schools");
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+              openSections.schools
+                ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>All Schools ({workspaces.length})</span>
+          </a>
+
+          <a
+            href="#admin-section-users"
+            onClick={(e) => {
+              e.preventDefault();
+              jumpToSection("users", "admin-section-users");
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+              openSections.users
+                ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>Registered Users ({users.length})</span>
+          </a>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!allSectionsOpen && (
+            <button
+              type="button"
+              onClick={() => setAllSectionsOpen(true)}
+              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+            >
+              Open All
+            </button>
+          )}
+          {anySectionOpen && (
+            <button
+              type="button"
+              onClick={() => setAllSectionsOpen(false)}
+              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+            >
+              Close All
+            </button>
+          )}
+        </div>
+      </nav>
 
       {statusMsg && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-xs font-semibold">
@@ -490,14 +664,37 @@ export default function SuperAdminPanel({
       )}
 
       {/* Pending Teacher Account Requests */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div>
+      <section
+        id="admin-section-requests"
+        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+      >
+        <div
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
+            openSections.requests ? "border-b border-slate-200" : ""
+          }`}
+        >
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={openSections.requests}
+            onClick={() => toggleSection("requests")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleSection("requests");
+              }
+            }}
+            className="flex-1 min-w-[220px] cursor-pointer select-none"
+          >
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <span>Teacher Account Requests</span>
-              {pendingRequests.length > 0 && (
+              {pendingRequests.length > 0 ? (
                 <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                   {pendingRequests.length} Pending
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                  0 Pending
                 </span>
               )}
             </h3>
@@ -505,18 +702,31 @@ export default function SuperAdminPanel({
               Approve requests to assign the teacher to an existing school (or create a new school) and send their Google sign-in invite.
             </p>
           </div>
-          {pastRequests.length > 0 && (
+          <div className="flex items-center gap-2">
+            {openSections.requests && pastRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPastRequests((v) => !v)}
+                className="text-xs font-semibold text-sky-700 hover:underline"
+              >
+                {showPastRequests
+                  ? "Hide Reviewed Requests"
+                  : `Show Reviewed (${pastRequests.length})`}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setShowPastRequests((v) => !v)}
-              className="text-xs font-semibold text-sky-700 hover:underline"
+              onClick={() => toggleSection("requests")}
+              aria-expanded={openSections.requests}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
             >
-              {showPastRequests
-                ? "Hide Reviewed Requests"
-                : `Show Reviewed (${pastRequests.length})`}
+              {openSections.requests ? "Close ▴" : "Open ▾"}
             </button>
-          )}
+          </div>
         </div>
+
+        {openSections.requests && (
+          <>
 
         {pendingRequests.length === 0 ? (
           <div className="p-5 text-center text-xs text-slate-500">
@@ -640,26 +850,68 @@ export default function SuperAdminPanel({
             ))}
           </div>
         )}
-      </div>
+          </>
+        )}
+      </section>
 
       {/* Help, Feature Recommendations & Bug Reports Inbox */}
-      <div id="admin-feedback-inbox">
+      <section id="admin-feedback-inbox" className="scroll-mt-4">
         <FeedbackInbox
           brandColor="#0f4c81"
           demoMode={demoMode}
           onOpenCountChange={setOpenFeedbackCount}
+          collapsible
+          isOpen={openSections.feedback}
+          onToggle={() => toggleSection("feedback")}
         />
-      </div>
+      </section>
 
       {/* Create New School Account */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">
-          Create New School Account
-        </h3>
-        <form
-          onSubmit={handleCreateWorkspace}
-          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+      <section
+        id="admin-section-create-school"
+        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+      >
+        <div
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
+            openSections.createSchool ? "border-b border-slate-200" : ""
+          }`}
         >
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={openSections.createSchool}
+            onClick={() => toggleSection("createSchool")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleSection("createSchool");
+              }
+            }}
+            className="flex-1 min-w-[220px] cursor-pointer select-none"
+          >
+            <h3 className="text-sm font-bold text-slate-900">
+              Create New School Account
+            </h3>
+            <p className="text-xs text-slate-500">
+              Provision a new school workspace and optionally invite its first PE teacher.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => toggleSection("createSchool")}
+            aria-expanded={openSections.createSchool}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
+          >
+            {openSections.createSchool ? "Close ▴" : "Open ▾"}
+          </button>
+        </div>
+
+        {openSections.createSchool && (
+          <div className="p-5">
+            <form
+              onSubmit={handleCreateWorkspace}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            >
           <div className="sm:col-span-4">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               School Name *
@@ -697,34 +949,73 @@ export default function SuperAdminPanel({
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
             />
           </div>
-          <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={creatingWs}
-              className="w-full py-2 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm disabled:opacity-50"
-            >
-              {creatingWs ? "Creating..." : "+ Create School"}
-            </button>
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={creatingWs}
+                  className="w-full py-2 px-3 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-bold text-sm disabled:opacity-50"
+                >
+                  {creatingWs ? "Creating..." : "+ Create School"}
+                </button>
+              </div>
+            </form>
           </div>
-        </form>
-      </div>
+        )}
+      </section>
 
       {/* All School Accounts */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-slate-900">
-            All School Accounts ({filteredWorkspaces.length})
-          </h3>
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search school, teacher email, or join code..."
-            className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64"
-          />
+      <section
+        id="admin-section-schools"
+        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+      >
+        <div
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
+            openSections.schools ? "border-b border-slate-200" : ""
+          }`}
+        >
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={openSections.schools}
+            onClick={() => toggleSection("schools")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleSection("schools");
+              }
+            }}
+            className="flex-1 min-w-[200px] cursor-pointer select-none"
+          >
+            <h3 className="text-sm font-bold text-slate-900">
+              All School Accounts ({filteredWorkspaces.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Manage assigned teachers, send invites, copy Student Access Codes, or open a school in Support Mode.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {openSections.schools && (
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search school, teacher email, or join code..."
+                className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64 bg-white"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => toggleSection("schools")}
+              aria-expanded={openSections.schools}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
+            >
+              {openSections.schools ? "Close ▴" : "Open ▾"}
+            </button>
+          </div>
         </div>
 
-        <div className="divide-y divide-slate-200">
+        {openSections.schools && (
+          <div className="divide-y divide-slate-200">
           {filteredWorkspaces.map((ws) => {
             const isOpen = ws.id === activeWorkspaceId;
             const teacherUids = Array.isArray(ws.teacherUids)
@@ -1107,21 +1398,52 @@ export default function SuperAdminPanel({
               </div>
             );
           })}
-        </div>
-      </div>
+          </div>
+        )}
+      </section>
 
       {/* Global User Directory */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 border-b border-slate-200">
-          <h3 className="text-sm font-bold text-slate-900">
-            Registered Users Directory ({users.length})
-          </h3>
-          <p className="text-xs text-slate-500">
-            Users appear automatically after their first Google sign-in. Reassign schools or disable/re-enable accounts below.
-          </p>
+      <section
+        id="admin-section-users"
+        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+      >
+        <div
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
+            openSections.users ? "border-b border-slate-200" : ""
+          }`}
+        >
+          <div
+            role="button"
+            tabIndex={0}
+            aria-expanded={openSections.users}
+            onClick={() => toggleSection("users")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                toggleSection("users");
+              }
+            }}
+            className="flex-1 min-w-[220px] cursor-pointer select-none"
+          >
+            <h3 className="text-sm font-bold text-slate-900">
+              Registered Users Directory ({users.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Users appear automatically after their first Google sign-in. Reassign schools or disable/re-enable accounts below.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => toggleSection("users")}
+            aria-expanded={openSections.users}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
+          >
+            {openSections.users ? "Close ▴" : "Open ▾"}
+          </button>
         </div>
 
-        {users.length === 0 ? (
+        {openSections.users &&
+          (users.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-500">
             Users will appear here automatically once teachers sign in with Google.
           </div>
@@ -1245,8 +1567,8 @@ export default function SuperAdminPanel({
               </tbody>
             </table>
           </div>
-        )}
-      </div>
+        ))}
+      </section>
     </div>
   );
 }

@@ -17,6 +17,9 @@ export default function FeedbackInbox({
   brandColor = "#0f4c81",
   demoMode = false,
   onOpenCountChange = null,
+  collapsible = false,
+  isOpen = true,
+  onToggle = null,
 }) {
   const [items, setItems] = useState([]);
   const [statusFilter, setStatusFilter] = useState("open"); // "open" | "resolved" | "all"
@@ -101,13 +104,37 @@ export default function FeedbackInbox({
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div
+        className={`p-4 flex flex-wrap items-center justify-between gap-3 ${
+          isOpen ? "border-b border-slate-200" : ""
+        } ${collapsible ? "hover:bg-slate-50/80 transition" : ""}`}
+      >
+        <div
+          role={collapsible ? "button" : undefined}
+          tabIndex={collapsible ? 0 : undefined}
+          aria-expanded={collapsible ? isOpen : undefined}
+          onClick={collapsible && onToggle ? onToggle : undefined}
+          onKeyDown={
+            collapsible && onToggle
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onToggle();
+                  }
+                }
+              : undefined
+          }
+          className={collapsible ? "flex-1 min-w-[220px] cursor-pointer select-none" : ""}
+        >
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
             <span>📥 Feature Requests, Bug Reports &amp; Help Inbox</span>
-            {openCount > 0 && (
+            {openCount > 0 ? (
               <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
                 {openCount} Open
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                {items.length} Total
               </span>
             )}
           </h3>
@@ -116,35 +143,51 @@ export default function FeedbackInbox({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter feedback by status"
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
-          >
-            <option value="open">Open Only ({openCount})</option>
-            <option value="resolved">Resolved</option>
-            <option value="all">All ({items.length})</option>
-          </select>
+        <div className="flex flex-wrap items-center gap-2">
+          {isOpen && (
+            <>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter feedback by status"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
+              >
+                <option value="open">Open Only ({openCount})</option>
+                <option value="resolved">Resolved</option>
+                <option value="all">All ({items.length})</option>
+              </select>
 
-          <select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            aria-label="Filter feedback by type"
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
-          >
-            <option value="all">All Types</option>
-            <option value="feature">💡 Feature Recommendations</option>
-            <option value="bug">🐞 Bugs / Issues</option>
-            <option value="question">❓ Questions</option>
-            <option value="help">🆘 Need Help</option>
-            <option value="suggestion">💬 Comments / Suggestions</option>
-          </select>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filter feedback by type"
+                className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold bg-white"
+              >
+                <option value="all">All Types</option>
+                <option value="feature">💡 Feature Recommendations</option>
+                <option value="bug">🐞 Bugs / Issues</option>
+                <option value="question">❓ Questions</option>
+                <option value="help">🆘 Need Help</option>
+                <option value="suggestion">💬 Comments / Suggestions</option>
+              </select>
+            </>
+          )}
+
+          {collapsible && onToggle && (
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={isOpen}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
+            >
+              {isOpen ? "Close ▴" : "Open ▾"}
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="p-4 space-y-3">
+      {isOpen && (
+        <div className="p-4 space-y-3">
         {errorMsg && (
           <div className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
             {errorMsg}
@@ -257,7 +300,8 @@ export default function FeedbackInbox({
             );
           })
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
