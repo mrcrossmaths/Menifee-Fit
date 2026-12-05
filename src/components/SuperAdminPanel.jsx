@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   adminAddTeacherToWorkspace,
   adminCreateWorkspace,
   adminDeleteAccountRequest,
   adminDeleteWorkspace,
   adminMoveTeacherToSchool,
+  adminRecordInviteEmailLog,
   adminRemoveTeacherFromWorkspace,
   adminToggleDisableUser,
   adminToggleSuspendTeacher,
@@ -15,7 +16,10 @@ import {
   subscribeAllWorkspaces,
 } from "../lib/dataStore";
 import { isSuperAdminEmail } from "../lib/defaults";
-import { sendTeacherInviteEmail } from "../lib/inviteEmail";
+import {
+  checkResendEmailStatus,
+  sendTeacherInviteEmail,
+} from "../lib/inviteEmail";
 import {
   isSchoolPublicRecordsEnabled,
   normalizeRecordsAccessCode,
@@ -35,11 +39,99 @@ function formatTimestamp(ts) {
     return date.toLocaleString(undefined, {
       month: "short",
       day: "numeric",
+      year: "numeric",
       hour: "numeric",
       minute: "2-digit",
     });
   } catch {
     return "";
+  }
+}
+
+function getEmailStatusMeta(log) {
+  const raw = String(log?.lastEvent || log?.status || "").toLowerCase();
+  const providerLabel =
+    log?.provider === "resend"
+      ? "Resend"
+      : log?.provider === "smtp"
+      ? "SMTP"
+      : "Email";
+
+  if (raw === "delivered") {
+    return {
+      label: `${providerLabel}: Delivered`,
+      badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
+      isError: false,
+    };
+  }
+  if (raw === "opened" || raw === "clicked") {
+    return {
+      label: `${providerLabel}: ${raw === "opened" ? "Opened" : "Clicked"}`,
+      badgeClass: "bg-emerald-100 text-emerald-900 border-emerald-300",
+      isError: false,
+    };
+  }
+  if (raw === "sent" || raw === "queued") {
+    return {
+      label: `${providerLabel}: ${raw === "queued" ? "Queued" : "Sent"}`,
+      badgeClass: "bg-sky-100 text-sky-900 border-sky-300",
+      isError: false,
+    };
+  }
+  if (raw === "delivery_delayed") {
+    return {
+      label: `${providerLabel}: Delivery Delayed`,
+      badgeClass: "bg-amber-100 text-amber-950 border-amber-300",
+      isError: false,
+    };
+  }
+  if (raw === "bounced" || raw === "complained" || raw === "failed") {
+    const pretty =
+      raw === "bounced"
+        ? "Bounced"
+        : raw === "complained"
+        ? "Spam Complaint"
+        : "Failed";
+    return {
+      label: `${providerLabel}: ${pretty}`,
+      badgeClass: "bg-red-100 text-red-800 border-red-300",
+      isError: true,
+    };
+  }
+  if (raw === "needs_config") {
+    return {
+      label: "Manual Send Needed",
+      badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
+      isError: false,
+    };
+  }
+  return {
+    label: `${providerLabel}: ${raw || "Unknown"}`,
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-300",
+    isError: Boolean(log?.error),
+  };
+}
+
+const ADMIN_SEEN_STORAGE_KEY = "menifee_admin_seen_sections_v1";
+
+function readSeenSections() {
+  try {
+    const raw = localStorage.getItem(ADMIN_SEEN_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function writeSeenSections(map) {
+  try {
+    localStorage.setItem(ADMIN_SEEN_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -54,6 +146,10 @@ export default function SuperAdminPanel({
   const [users, setUsers] = useState([]);
   const [accountRequests, setAccountRequests] = useState([]);
   const [openFeedbackCount, setOpenFeedbackCount] = useState(0);
+  const [openFeedbackIds, setOpenFeedbackIds] = useState([]);
+  const [seenFingerprints, setSeenFingerprints] = useState(() =>
+    readSeenSections()
+  );
   const [openSections, setOpenSections] = useState({
     requests: false,
     feedback: false,
@@ -68,7 +164,10 @@ export default function SuperAdminPanel({
   const [search, setSearch] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [inviteFallback, setInviteFallback] = useState(null);
+  const [latestEmailStatus, setLatestEmailStatus] = useState(null);
   const [sendingInviteKey, setSendingInviteKey] = useState("");
+  const [checkingStatusKey, setCheckingStatusKey] = useState("");
+  const emailBannerRef = useRef(null);
 
   // Create Workspace form
   const [newWsName, setNewWsName] = useState("");
@@ -104,6 +203,108 @@ export default function SuperAdminPanel({
     [accountRequests]
   );
 
+  // Actionable attention fingerprints per section (highlight yellow until viewed)
+  const schoolAlertKeys = useMemo(() => {
+    const alerts = [];
+    workspaces.forEach((ws) => {
+      const logs = ws.inviteEmailLogs || {};
+      Object.entries(logs).forEach(([k, log]) => {
+        const st = String(log?.lastEvent || log?.status || "").toLowerCase();
+        if (
+          st === "bounced" ||
+          st === "complained" ||
+          st === "failed" ||
+          Boolean(log?.error)
+        ) {
+          alerts.push(`${ws.id}:err:${k}:${st}:${log?.checkedAt || log?.sentAt || ""}`);
+        }
+      });
+    });
+    return alerts.sort();
+  }, [workspaces]);
+
+  const unassignedUserIds = useMemo(() => {
+    return users
+      .filter((u) => {
+        if (!u || u.disabled || isSuperAdminEmail(u.email)) return false;
+        const memberOf = workspaces.some((ws) =>
+          (ws.teacherUids || []).includes(u.uid)
+        );
+        return !memberOf;
+      })
+      .map((u) => u.uid || u.id)
+      .filter(Boolean)
+      .sort();
+  }, [users, workspaces]);
+
+  const sectionFingerprints = useMemo(
+    () => ({
+      requests: pendingRequests
+        .map((r) => r.id)
+        .sort()
+        .join(","),
+      feedback: openFeedbackIds.join(","),
+      schools: schoolAlertKeys.join(","),
+      users: unassignedUserIds.join(","),
+    }),
+    [pendingRequests, openFeedbackIds, schoolAlertKeys, unassignedUserIds]
+  );
+
+  const markSectionSeen = useCallback(
+    (keys) => {
+      const list = Array.isArray(keys) ? keys : [keys];
+      setSeenFingerprints((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        list.forEach((key) => {
+          const fp = sectionFingerprints[key];
+          if (fp !== undefined && next[key] !== fp) {
+            next[key] = fp;
+            changed = true;
+          }
+        });
+        if (changed) {
+          writeSeenSections(next);
+          return next;
+        }
+        return prev;
+      });
+    },
+    [sectionFingerprints]
+  );
+
+  // If a section is already open when new items arrive, automatically mark it viewed
+  useEffect(() => {
+    const currentlyOpenKeys = Object.entries(openSections)
+      .filter(([, isOpen]) => isOpen)
+      .map(([key]) => key);
+    if (currentlyOpenKeys.length > 0) {
+      markSectionSeen(currentlyOpenKeys);
+    }
+  }, [openSections, markSectionSeen]);
+
+  const needsAttention = useMemo(
+    () => ({
+      requests:
+        Boolean(sectionFingerprints.requests) &&
+        !openSections.requests &&
+        seenFingerprints.requests !== sectionFingerprints.requests,
+      feedback:
+        Boolean(sectionFingerprints.feedback) &&
+        !openSections.feedback &&
+        seenFingerprints.feedback !== sectionFingerprints.feedback,
+      schools:
+        Boolean(sectionFingerprints.schools) &&
+        !openSections.schools &&
+        seenFingerprints.schools !== sectionFingerprints.schools,
+      users:
+        Boolean(sectionFingerprints.users) &&
+        !openSections.users &&
+        seenFingerprints.users !== sectionFingerprints.users,
+    }),
+    [sectionFingerprints, openSections, seenFingerprints]
+  );
+
   const filteredWorkspaces = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return workspaces;
@@ -136,43 +337,144 @@ export default function SuperAdminPanel({
     return "__CREATE_NEW__";
   };
 
+  const scrollEmailBannerIntoView = () => {
+    requestAnimationFrame(() => {
+      if (emailBannerRef.current) {
+        emailBannerRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }
+    });
+  };
+
   const triggerInviteEmail = async ({
+    workspaceId = "",
     toEmail,
     teacherName = "",
     schoolName = "",
     actionLabel = "",
   }) => {
-    const key = `${toEmail}:${schoolName}`;
+    const cleanEmail = String(toEmail || "").trim().toLowerCase();
+    const key = `${cleanEmail}:${schoolName}`;
     setSendingInviteKey(key);
     setInviteFallback(null);
     try {
       const res = await sendTeacherInviteEmail({
         currentUser,
-        toEmail,
+        toEmail: cleanEmail,
         teacherName,
         schoolName,
         demoMode,
       });
 
+      const logEntry = {
+        toEmail: cleanEmail,
+        workspaceId,
+        schoolName,
+        provider: res.provider || (res.needsConfig ? "manual" : "resend"),
+        status: res.status || (res.sent ? "sent" : "failed"),
+        lastEvent: res.lastEvent || (res.sent ? "sent" : "failed"),
+        resendId: res.id || "",
+        sentAt: res.sentAt || new Date().toISOString(),
+        checkedAt: res.checkedAt || new Date().toISOString(),
+        error: res.error || "",
+      };
+
+      if (workspaceId) {
+        adminRecordInviteEmailLog(workspaceId, cleanEmail, logEntry, demoMode).catch(
+          (err) => {
+            console.warn("Could not save invite email status log:", err);
+          }
+        );
+      }
+
       if (res.sent) {
+        setLatestEmailStatus(logEntry);
+        const sentTimeStr = formatTimestamp(logEntry.sentAt);
+        const meta = getEmailStatusMeta(logEntry);
         setStatusMsg(
           actionLabel
-            ? `${actionLabel} Sign-in invitation email sent to ${toEmail}.`
-            : `Sign-in invitation email sent to ${toEmail}.`
+            ? `${actionLabel} ${meta.label} to ${cleanEmail}${
+                sentTimeStr ? ` (${sentTimeStr})` : ""
+              }.`
+            : `${meta.label} to ${cleanEmail}${
+                sentTimeStr ? ` on ${sentTimeStr}` : ""
+              }.`
         );
+        scrollEmailBannerIntoView();
       } else {
+        if (!res.needsConfig || res.error) {
+          setLatestEmailStatus(logEntry);
+        }
         setInviteFallback({
           ...res,
+          sentAt: logEntry.sentAt,
           actionLabel:
-            actionLabel || `Ready to send sign-in invite to ${toEmail}.`,
+            actionLabel || `Ready to send sign-in invite to ${cleanEmail}.`,
         });
         if (actionLabel) {
           setStatusMsg(actionLabel);
         }
+        scrollEmailBannerIntoView();
       }
       return res;
     } finally {
       setSendingInviteKey("");
+    }
+  };
+
+  const handleCheckResendStatus = async ({
+    workspaceId = "",
+    toEmail = "",
+    schoolName = "",
+    resendId = "",
+    existingSentAt = "",
+  }) => {
+    const cleanEmail = String(toEmail || "").trim().toLowerCase();
+    const checkKey = `${workspaceId}:${cleanEmail}:${resendId}`;
+    setCheckingStatusKey(checkKey);
+    try {
+      const res = await checkResendEmailStatus({
+        currentUser,
+        emailId: resendId,
+        demoMode,
+      });
+
+      const updatedLog = {
+        toEmail: cleanEmail,
+        workspaceId,
+        schoolName,
+        provider: "resend",
+        status: res.ok ? res.status || "sent" : "failed",
+        lastEvent: res.ok ? res.lastEvent || res.status || "sent" : "failed",
+        resendId,
+        sentAt: (res.ok && res.sentAt) || existingSentAt || new Date().toISOString(),
+        checkedAt: res.checkedAt || new Date().toISOString(),
+        error: res.ok ? "" : res.error || "Could not check Resend status.",
+      };
+
+      if (workspaceId && cleanEmail) {
+        await adminRecordInviteEmailLog(
+          workspaceId,
+          cleanEmail,
+          updatedLog,
+          demoMode
+        ).catch(() => {});
+      }
+
+      setLatestEmailStatus(updatedLog);
+      if (res.ok) {
+        const meta = getEmailStatusMeta(updatedLog);
+        const sentStr = formatTimestamp(updatedLog.sentAt);
+        setStatusMsg(
+          `${meta.label} for ${cleanEmail}${sentStr ? ` (Sent ${sentStr})` : ""}.`
+        );
+      } else {
+        setStatusMsg("");
+      }
+    } finally {
+      setCheckingStatusKey("");
     }
   };
 
@@ -229,6 +531,7 @@ export default function SuperAdminPanel({
       );
 
       await triggerInviteEmail({
+        workspaceId: assignedWorkspaceId,
         toEmail: req.email,
         teacherName: req.fullName,
         schoolName: assignedSchoolName,
@@ -279,6 +582,7 @@ export default function SuperAdminPanel({
 
       if (cleanEmail) {
         await triggerInviteEmail({
+          workspaceId: created.id,
           toEmail: cleanEmail,
           schoolName: created.name,
           actionLabel: `Created school "${created.name}" and added ${cleanEmail}.`,
@@ -312,6 +616,7 @@ export default function SuperAdminPanel({
       setAddEmailDrafts((prev) => ({ ...prev, [ws.id]: "" }));
       setAddNameDrafts((prev) => ({ ...prev, [ws.id]: "" }));
       await triggerInviteEmail({
+        workspaceId: ws.id,
         toEmail: rawEmail,
         teacherName: rawName,
         schoolName: ws.name,
@@ -365,10 +670,19 @@ export default function SuperAdminPanel({
   };
 
   const toggleSection = (key) => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    setOpenSections((prev) => {
+      const nextOpen = !prev[key];
+      if (nextOpen) {
+        markSectionSeen(key);
+      }
+      return { ...prev, [key]: nextOpen };
+    });
   };
 
   const setAllSectionsOpen = (shouldOpen) => {
+    if (shouldOpen) {
+      markSectionSeen(["requests", "feedback", "schools", "users"]);
+    }
     setOpenSections({
       requests: shouldOpen,
       feedback: shouldOpen,
@@ -379,6 +693,7 @@ export default function SuperAdminPanel({
   };
 
   const jumpToSection = (key, elementId) => {
+    markSectionSeen(key);
     setOpenSections((prev) => ({ ...prev, [key]: true }));
     requestAnimationFrame(() => {
       const el = document.getElementById(elementId);
@@ -484,15 +799,22 @@ export default function SuperAdminPanel({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
               openSections.requests
                 ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : needsAttention.requests
+                ? "bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-300/80 shadow-[0_0_12px_rgba(251,191,36,0.65)] hover:bg-amber-100"
                 : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
             }`}
           >
+            {needsAttention.requests && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            )}
             <span>Teacher Requests</span>
             {pendingRequests.length > 0 && (
               <span
                 className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
                   openSections.requests
                     ? "bg-amber-300 text-slate-950"
+                    : needsAttention.requests
+                    ? "bg-amber-300 text-amber-950"
                     : "bg-amber-100 text-amber-900"
                 }`}
               >
@@ -510,15 +832,22 @@ export default function SuperAdminPanel({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
               openSections.feedback
                 ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : needsAttention.feedback
+                ? "bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-300/80 shadow-[0_0_12px_rgba(251,191,36,0.65)] hover:bg-amber-100"
                 : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
             }`}
           >
+            {needsAttention.feedback && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            )}
             <span>Feedback Inbox</span>
             {openFeedbackCount > 0 && (
               <span
                 className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
                   openSections.feedback
                     ? "bg-sky-200 text-slate-950"
+                    : needsAttention.feedback
+                    ? "bg-amber-300 text-amber-950"
                     : "bg-sky-100 text-sky-900"
                 }`}
               >
@@ -551,10 +880,20 @@ export default function SuperAdminPanel({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
               openSections.schools
                 ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : needsAttention.schools
+                ? "bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-300/80 shadow-[0_0_12px_rgba(251,191,36,0.65)] hover:bg-amber-100"
                 : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
             }`}
           >
+            {needsAttention.schools && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            )}
             <span>All Schools ({workspaces.length})</span>
+            {schoolAlertKeys.length > 0 && (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-full bg-red-100 text-red-800">
+                {schoolAlertKeys.length} Alert{schoolAlertKeys.length === 1 ? "" : "s"}
+              </span>
+            )}
           </a>
 
           <a
@@ -566,10 +905,26 @@ export default function SuperAdminPanel({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
               openSections.users
                 ? "bg-[#0f4c81] border-[#0f4c81] text-white"
+                : needsAttention.users
+                ? "bg-amber-50 border-amber-400 text-amber-950 ring-2 ring-amber-300/80 shadow-[0_0_12px_rgba(251,191,36,0.65)] hover:bg-amber-100"
                 : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
             }`}
           >
+            {needsAttention.users && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+            )}
             <span>Registered Users ({users.length})</span>
+            {unassignedUserIds.length > 0 && (
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+                  openSections.users
+                    ? "bg-amber-300 text-slate-950"
+                    : "bg-amber-200 text-amber-950"
+                }`}
+              >
+                {unassignedUserIds.length} Unassigned
+              </span>
+            )}
           </a>
         </div>
 
@@ -595,83 +950,181 @@ export default function SuperAdminPanel({
         </div>
       </nav>
 
-      {statusMsg && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-xs font-semibold">
-          ✓ {statusMsg}
-        </div>
-      )}
+      <div ref={emailBannerRef} className="space-y-3">
+        {statusMsg && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-xs font-semibold">
+            ✓ {statusMsg}
+          </div>
+        )}
 
-      {/* 1-Click Invite Fallback Banner (shown when automatic SMTP/Resend isn't configured on Vercel yet) */}
-      {inviteFallback?.draft && (
-        <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-sky-950">
-                Send Sign-In Email to {inviteFallback.draft.toEmail}
+        {/* Latest Resend / Email Delivery Status Card */}
+        {latestEmailStatus && (() => {
+          const meta = getEmailStatusMeta(latestEmailStatus);
+          const isChecking =
+            checkingStatusKey ===
+            `${latestEmailStatus.workspaceId || ""}:${
+              latestEmailStatus.toEmail
+            }:${latestEmailStatus.resendId || ""}`;
+          return (
+            <div
+              className={`rounded-2xl border p-4 space-y-2 ${
+                meta.isError || latestEmailStatus.error
+                  ? "bg-red-50 border-red-200"
+                  : "bg-white border-slate-200 shadow-2xs"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border ${meta.badgeClass}`}
+                  >
+                    {meta.label}
+                  </span>
+                  <span className="text-xs font-bold text-slate-900">
+                    {latestEmailStatus.toEmail}
+                  </span>
+                  {latestEmailStatus.sentAt && (
+                    <span className="text-xs text-slate-600">
+                      • Sent {formatTimestamp(latestEmailStatus.sentAt)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {latestEmailStatus.provider === "resend" &&
+                    latestEmailStatus.resendId && (
+                      <button
+                        type="button"
+                        disabled={isChecking}
+                        onClick={() =>
+                          handleCheckResendStatus({
+                            workspaceId: latestEmailStatus.workspaceId,
+                            toEmail: latestEmailStatus.toEmail,
+                            schoolName: latestEmailStatus.schoolName,
+                            resendId: latestEmailStatus.resendId,
+                            existingSentAt: latestEmailStatus.sentAt,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-bold disabled:opacity-50"
+                      >
+                        {isChecking ? "Checking..." : "Refresh Resend Status"}
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setLatestEmailStatus(null)}
+                    className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                  >
+                    Dismiss
+                  </button>
+                </div>
               </div>
-              <p className="text-xs text-sky-900 leading-relaxed">
-                {inviteFallback.error
-                  ? `Automatic email failed (${inviteFallback.error}). Send the invite manually below:`
-                  : "Automatic email delivery isn't configured in Vercel yet—send the pre-filled Google sign-in invite with one click below:"}
-              </p>
+
+              {latestEmailStatus.error && (
+                <div className="text-xs font-semibold text-red-800 bg-white/80 border border-red-200 rounded-lg px-3 py-2">
+                  Error: {latestEmailStatus.error}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                {latestEmailStatus.resendId && (
+                  <span>
+                    Resend ID:{" "}
+                    <code className="font-mono text-slate-700">
+                      {latestEmailStatus.resendId}
+                    </code>
+                  </span>
+                )}
+                {latestEmailStatus.checkedAt && (
+                  <span>
+                    Last checked: {formatTimestamp(latestEmailStatus.checkedAt)}
+                  </span>
+                )}
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setInviteFallback(null)}
-              className="text-xs font-bold text-sky-800 hover:underline shrink-0"
-            >
-              Dismiss
-            </button>
-          </div>
+          );
+        })()}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={inviteFallback.draft.gmailComposeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
-            >
-              Open Pre-Filled Invite in Gmail
-            </a>
-            <a
-              href={inviteFallback.draft.mailtoUrl}
-              className="px-3.5 py-2 rounded-xl border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 text-xs font-bold"
-            >
-              Open in Mail App
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(inviteFallback.draft.body);
-                setStatusMsg(
-                  `Copied invite message for ${inviteFallback.draft.toEmail} to clipboard.`
-                );
-              }}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
-            >
-              Copy Invite Message
-            </button>
-          </div>
+        {/* 1-Click Invite Fallback Banner (shown when automatic SMTP/Resend isn't configured on Vercel yet or fails) */}
+        {inviteFallback?.draft && (
+          <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-sky-950">
+                  Send Sign-In Email to {inviteFallback.draft.toEmail}
+                </div>
+                <p className="text-xs text-sky-900 leading-relaxed">
+                  {inviteFallback.error
+                    ? `Automatic email failed (${inviteFallback.error})${
+                        inviteFallback.sentAt
+                          ? ` on ${formatTimestamp(inviteFallback.sentAt)}`
+                          : ""
+                      }. Send the invite manually below:`
+                    : "Automatic email delivery isn't configured in Vercel yet—send the pre-filled Google sign-in invite with one click below:"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteFallback(null)}
+                className="text-xs font-bold text-sky-800 hover:underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
 
-          <p className="text-[11px] text-sky-800">
-            <strong>Tip for automatic sending:</strong> Add{" "}
-            <code className="bg-sky-100 px-1 rounded">GMAIL_USER</code> &amp;{" "}
-            <code className="bg-sky-100 px-1 rounded">GMAIL_APP_PASSWORD</code>{" "}
-            (or <code className="bg-sky-100 px-1 rounded">RESEND_API_KEY</code>)
-            in Vercel → Project Settings → Environment Variables, then redeploy.
-          </p>
-        </div>
-      )}
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={inviteFallback.draft.gmailComposeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
+              >
+                Open Pre-Filled Invite in Gmail
+              </a>
+              <a
+                href={inviteFallback.draft.mailtoUrl}
+                className="px-3.5 py-2 rounded-xl border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 text-xs font-bold"
+              >
+                Open in Mail App
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(inviteFallback.draft.body);
+                  setStatusMsg(
+                    `Copied invite message for ${inviteFallback.draft.toEmail} to clipboard.`
+                  );
+                }}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
+              >
+                Copy Invite Message
+              </button>
+            </div>
+
+            <p className="text-[11px] text-sky-800">
+              <strong>Tip for automatic sending:</strong> Add{" "}
+              <code className="bg-sky-100 px-1 rounded">GMAIL_USER</code> &amp;{" "}
+              <code className="bg-sky-100 px-1 rounded">GMAIL_APP_PASSWORD</code>{" "}
+              (or <code className="bg-sky-100 px-1 rounded">RESEND_API_KEY</code>)
+              in Vercel → Project Settings → Environment Variables, then redeploy.
+            </p>
+          </div>
+        )}
+      </div>
 
       {/* Pending Teacher Account Requests */}
       <section
         id="admin-section-requests"
-        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+        className={`rounded-2xl shadow-sm border overflow-hidden scroll-mt-4 transition ${
+          needsAttention.requests
+            ? "bg-amber-50 border-amber-400 ring-2 ring-amber-300/70 shadow-[0_0_16px_rgba(251,191,36,0.35)]"
+            : "bg-white border-slate-200"
+        }`}
       >
         <div
-          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
-            openSections.requests ? "border-b border-slate-200" : ""
-          }`}
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 transition ${
+            needsAttention.requests ? "hover:bg-amber-100/70" : "hover:bg-slate-50/80"
+          } ${openSections.requests ? "border-b border-slate-200" : ""}`}
         >
           <div
             role="button"
@@ -695,6 +1148,12 @@ export default function SuperAdminPanel({
               ) : (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                   0 Pending
+                </span>
+              )}
+              {needsAttention.requests && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-amber-950">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-900 animate-pulse" />
+                  Needs Review
                 </span>
               )}
             </h3>
@@ -860,9 +1319,11 @@ export default function SuperAdminPanel({
           brandColor="#0f4c81"
           demoMode={demoMode}
           onOpenCountChange={setOpenFeedbackCount}
+          onOpenIdsChange={setOpenFeedbackIds}
           collapsible
           isOpen={openSections.feedback}
           onToggle={() => toggleSection("feedback")}
+          needsAttention={needsAttention.feedback}
         />
       </section>
 
@@ -966,12 +1427,16 @@ export default function SuperAdminPanel({
       {/* All School Accounts */}
       <section
         id="admin-section-schools"
-        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+        className={`rounded-2xl shadow-sm border overflow-hidden scroll-mt-4 transition ${
+          needsAttention.schools
+            ? "bg-amber-50 border-amber-400 ring-2 ring-amber-300/70 shadow-[0_0_16px_rgba(251,191,36,0.35)]"
+            : "bg-white border-slate-200"
+        }`}
       >
         <div
-          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
-            openSections.schools ? "border-b border-slate-200" : ""
-          }`}
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 transition ${
+            needsAttention.schools ? "hover:bg-amber-100/70" : "hover:bg-slate-50/80"
+          } ${openSections.schools ? "border-b border-slate-200" : ""}`}
         >
           <div
             role="button"
@@ -986,8 +1451,19 @@ export default function SuperAdminPanel({
             }}
             className="flex-1 min-w-[200px] cursor-pointer select-none"
           >
-            <h3 className="text-sm font-bold text-slate-900">
-              All School Accounts ({filteredWorkspaces.length})
+            <h3 className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>All School Accounts ({filteredWorkspaces.length})</span>
+              {schoolAlertKeys.length > 0 && (
+                <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
+                  {schoolAlertKeys.length} Email Alert{schoolAlertKeys.length === 1 ? "" : "s"}
+                </span>
+              )}
+              {needsAttention.schools && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-amber-950">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-900 animate-pulse" />
+                  Needs Review
+                </span>
+              )}
             </h3>
             <p className="text-xs text-slate-500">
               Manage assigned teachers, send invites, copy Student Access Codes, or open a school in Support Mode.
@@ -1276,23 +1752,72 @@ export default function SuperAdminPanel({
                     })}
 
                     {pendingEmails.map((pEmail) => {
-                      const pName =
-                        ws.pendingTeacherNames?.[emailMapKey(pEmail)] || "";
+                      const pKey = emailMapKey(pEmail);
+                      const pName = ws.pendingTeacherNames?.[pKey] || "";
+                      const emailLog = ws.inviteEmailLogs?.[pKey] || null;
+                      const emailMeta = emailLog ? getEmailStatusMeta(emailLog) : null;
                       const inviteKey = `${pEmail}:${ws.name}`;
                       const isSending = sendingInviteKey === inviteKey;
+                      const isCheckingRow =
+                        emailLog?.resendId &&
+                        checkingStatusKey ===
+                          `${ws.id}:${pEmail}:${emailLog.resendId}`;
 
                       return (
                         <div
                           key={pEmail}
-                          className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs"
                         >
-                          <div>
-                            <span className="font-semibold text-amber-900">
-                              {pName ? `${pName} (${pEmail})` : pEmail}
-                            </span>{" "}
-                            <span className="text-[10px] text-amber-700">
-                              (Invited — will auto-link on first Google sign-in)
-                            </span>
+                          <div className="space-y-1 min-w-0">
+                            <div>
+                              <span className="font-semibold text-amber-900">
+                                {pName ? `${pName} (${pEmail})` : pEmail}
+                              </span>{" "}
+                              <span className="text-[10px] text-amber-700">
+                                (Invited — will auto-link on first Google sign-in)
+                              </span>
+                            </div>
+
+                            {emailLog && emailMeta && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span
+                                  className={`font-bold px-2 py-0.5 rounded-full border ${emailMeta.badgeClass}`}
+                                >
+                                  {emailMeta.label}
+                                </span>
+                                {emailLog.sentAt && (
+                                  <span className="text-slate-600">
+                                    {formatTimestamp(emailLog.sentAt)}
+                                  </span>
+                                )}
+                                {emailLog.error && (
+                                  <span className="text-red-700 font-semibold">
+                                    — {emailLog.error}
+                                  </span>
+                                )}
+                                {emailLog.provider === "resend" &&
+                                  emailLog.resendId && (
+                                    <button
+                                      type="button"
+                                      disabled={isCheckingRow}
+                                      onClick={() =>
+                                        handleCheckResendStatus({
+                                          workspaceId: ws.id,
+                                          toEmail: pEmail,
+                                          schoolName: ws.name,
+                                          resendId: emailLog.resendId,
+                                          existingSentAt: emailLog.sentAt,
+                                        })
+                                      }
+                                      className="text-[#0f4c81] hover:underline font-bold disabled:opacity-50"
+                                    >
+                                      {isCheckingRow
+                                        ? "Checking..."
+                                        : "Check Status"}
+                                    </button>
+                                  )}
+                              </div>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <button
@@ -1300,6 +1825,7 @@ export default function SuperAdminPanel({
                               disabled={isSending}
                               onClick={() =>
                                 triggerInviteEmail({
+                                  workspaceId: ws.id,
                                   toEmail: pEmail,
                                   teacherName: pName,
                                   schoolName: ws.name,
@@ -1405,12 +1931,16 @@ export default function SuperAdminPanel({
       {/* Global User Directory */}
       <section
         id="admin-section-users"
-        className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden scroll-mt-4"
+        className={`rounded-2xl shadow-sm border overflow-hidden scroll-mt-4 transition ${
+          needsAttention.users
+            ? "bg-amber-50 border-amber-400 ring-2 ring-amber-300/70 shadow-[0_0_16px_rgba(251,191,36,0.35)]"
+            : "bg-white border-slate-200"
+        }`}
       >
         <div
-          className={`p-4 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/80 transition ${
-            openSections.users ? "border-b border-slate-200" : ""
-          }`}
+          className={`p-4 flex flex-wrap items-center justify-between gap-2 transition ${
+            needsAttention.users ? "hover:bg-amber-100/70" : "hover:bg-slate-50/80"
+          } ${openSections.users ? "border-b border-slate-200" : ""}`}
         >
           <div
             role="button"
@@ -1425,8 +1955,19 @@ export default function SuperAdminPanel({
             }}
             className="flex-1 min-w-[220px] cursor-pointer select-none"
           >
-            <h3 className="text-sm font-bold text-slate-900">
-              Registered Users Directory ({users.length})
+            <h3 className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>Registered Users Directory ({users.length})</span>
+              {unassignedUserIds.length > 0 && (
+                <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                  {unassignedUserIds.length} Unassigned
+                </span>
+              )}
+              {needsAttention.users && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-amber-950">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-900 animate-pulse" />
+                  Needs Review
+                </span>
+              )}
             </h3>
             <p className="text-xs text-slate-500">
               Users appear automatically after their first Google sign-in. Reassign schools or disable/re-enable accounts below.

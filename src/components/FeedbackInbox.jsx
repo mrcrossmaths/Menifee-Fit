@@ -17,9 +17,11 @@ export default function FeedbackInbox({
   brandColor = "#0f4c81",
   demoMode = false,
   onOpenCountChange = null,
+  onOpenIdsChange = null,
   collapsible = false,
   isOpen = true,
   onToggle = null,
+  needsAttention = false,
 }) {
   const [items, setItems] = useState([]);
   const [statusFilter, setStatusFilter] = useState("open"); // "open" | "resolved" | "all"
@@ -45,14 +47,24 @@ export default function FeedbackInbox({
     return () => unsub();
   }, [demoMode]);
 
-  const openCount = useMemo(
-    () => items.filter((item) => (item.status || "open") === "open").length,
+  const openIds = useMemo(
+    () =>
+      items
+        .filter((item) => (item.status || "open") === "open")
+        .map((item) => item.id)
+        .sort(),
     [items]
   );
+
+  const openCount = openIds.length;
 
   useEffect(() => {
     if (onOpenCountChange) onOpenCountChange(openCount);
   }, [openCount, onOpenCountChange]);
+
+  useEffect(() => {
+    if (onOpenIdsChange) onOpenIdsChange(openIds);
+  }, [openIds, onOpenIdsChange]);
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
@@ -103,11 +115,23 @@ export default function FeedbackInbox({
   }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <div
+      className={`rounded-2xl shadow-sm border overflow-hidden transition ${
+        needsAttention
+          ? "bg-amber-50 border-amber-400 ring-2 ring-amber-300/70 shadow-[0_0_16px_rgba(251,191,36,0.35)]"
+          : "bg-white border-slate-200"
+      }`}
+    >
       <div
         className={`p-4 flex flex-wrap items-center justify-between gap-3 ${
           isOpen ? "border-b border-slate-200" : ""
-        } ${collapsible ? "hover:bg-slate-50/80 transition" : ""}`}
+        } ${
+          collapsible
+            ? needsAttention
+              ? "hover:bg-amber-100/70 transition"
+              : "hover:bg-slate-50/80 transition"
+            : ""
+        }`}
       >
         <div
           role={collapsible ? "button" : undefined}
@@ -135,6 +159,12 @@ export default function FeedbackInbox({
             ) : (
               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                 {items.length} Total
+              </span>
+            )}
+            {needsAttention && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-amber-950">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-900 animate-pulse" />
+                Needs Review
               </span>
             )}
           </h3>

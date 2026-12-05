@@ -92,8 +92,38 @@ function buildEmailContent({ toEmail, teacherName, schoolName, appUrl }) {
   return { subject, text, html };
 }
 
+async function fetchResendEmailDetails(resendKey, emailId) {
+  const resp = await fetch(
+    `https://api.resend.com/emails/${encodeURIComponent(emailId)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+      },
+    }
+  );
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    return {
+      ok: false,
+      statusCode: resp.status,
+      error:
+        data?.message ||
+        `Resend status lookup failed (HTTP ${resp.status}).`,
+    };
+  }
+  return {
+    ok: true,
+    id: data?.id || emailId,
+    lastEvent: String(data?.last_event || "sent").toLowerCase(),
+    createdAt: data?.created_at || "",
+    to: Array.isArray(data?.to) ? data.to : [],
+    subject: data?.subject || "",
+  };
+}
+
 export default async function handler(req, res) {
-  if (req.method !== "POST") {
+  if (req.method !== "POST" && req.method !== "GET") {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -106,6 +136,43 @@ export default async function handler(req, res) {
   const verified = await verifySuperAdminToken(idToken, apiKey);
   if (!verified.ok) {
     return res.status(403).json({ error: verified.reason });
+  }
+
+  // GET /api/send-invite?emailId=<resend_id> — Live delivery status lookup from Resend
+  if (req.method === "GET") {
+    const emailId = String(req.query?.emailId || "").trim();
+    if (!emailId) {
+      return res.status(400).json({ error: "Missing emailId query parameter." });
+    }
+    const resendKey = process.env.RESEND_API_KEY || "";
+    if (!resendKey) {
+      return res.status(400).json({
+        ok: false,
+        error: "RESEND_API_KEY is not configured in Vercel environment variables.",
+      });
+    }
+    const lookup = await fetchResendEmailDetails(resendKey, emailId);
+    const checkedAt = new Date().toISOString();
+    if (!lookup.ok) {
+      return res.status(lookup.statusCode || 502).json({
+        ok: false,
+        provider: "resend",
+        id: emailId,
+        checkedAt,
+        error: lookup.error,
+      });
+    }
+    return res.status(200).json({
+      ok: true,
+      provider: "resend",
+      id: lookup.id,
+      status: lookup.lastEvent || "sent",
+      lastEvent: lookup.lastEvent || "sent",
+      sentAt: lookup.createdAt || checkedAt,
+      checkedAt,
+      to: lookup.to,
+      subject: lookup.subject,
+    });
   }
 
   const body =
@@ -136,6 +203,7 @@ export default async function handler(req, res) {
   // Provider 1: Resend API (RESEND_API_KEY)
   const resendKey = process.env.RESEND_API_KEY || "";
   if (resendKey) {
+    const attemptAt = new Date().toISOString();
     const fromAddr =
       process.env.RESEND_FROM ||
       process.env.INVITE_FROM_EMAIL ||
@@ -157,12 +225,45 @@ export default async function handler(req, res) {
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
+      const errDetail = data?.message
+        ? data?.name
+          ? `${data.name}: ${data.message}`
+          : data.message
+        : `Resend failed to deliver email (HTTP ${resp.status}).`;
       return res.status(502).json({
         sent: false,
-        error: data?.message || "Resend failed to deliver email.",
+        provider: "resend",
+        status: "failed",
+        sentAt: attemptAt,
+        checkedAt: attemptAt,
+        error: errDetail,
       });
     }
-    return res.status(200).json({ sent: true, provider: "resend", id: data?.id });
+
+    // Immediately query Resend for official created_at & last_event status
+    let sentAt = attemptAt;
+    let lastEvent = "sent";
+    if (data?.id) {
+      try {
+        const details = await fetchResendEmailDetails(resendKey, data.id);
+        if (details.ok) {
+          if (details.createdAt) sentAt = details.createdAt;
+          if (details.lastEvent) lastEvent = details.lastEvent;
+        }
+      } catch {
+        // Non-fatal: email was already accepted by Resend
+      }
+    }
+
+    return res.status(200).json({
+      sent: true,
+      provider: "resend",
+      id: data?.id || "",
+      status: lastEvent,
+      lastEvent,
+      sentAt,
+      checkedAt: new Date().toISOString(),
+    });
   }
 
   // Provider 2: Gmail / SMTP via Nodemailer (GMAIL_USER + GMAIL_APP_PASSWORD, or SMTP_HOST/USER/PASS)
@@ -173,6 +274,7 @@ export default async function handler(req, res) {
   const smtpPort = Number(process.env.SMTP_PORT || 465);
 
   if (smtpHost && smtpUser && smtpPass) {
+    const attemptAt = new Date().toISOString();
     try {
       const nodemailerMod = await import("nodemailer");
       const nodemailer = nodemailerMod.default || nodemailerMod;
@@ -195,10 +297,21 @@ export default async function handler(req, res) {
         text,
         html,
       });
-      return res.status(200).json({ sent: true, provider: "smtp" });
+      return res.status(200).json({
+        sent: true,
+        provider: "smtp",
+        status: "sent",
+        lastEvent: "sent",
+        sentAt: attemptAt,
+        checkedAt: attemptAt,
+      });
     } catch (err) {
       return res.status(502).json({
         sent: false,
+        provider: "smtp",
+        status: "failed",
+        sentAt: attemptAt,
+        checkedAt: attemptAt,
         error: err?.message || "SMTP failed to send invite email.",
       });
     }

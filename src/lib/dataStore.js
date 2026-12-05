@@ -2347,3 +2347,46 @@ export async function deleteFeedbackItem(feedbackId, demoMode = false) {
 
   await deleteDoc(doc(db, "feedback", feedbackId));
 }
+
+// ---------- Super Admin Invite Email Delivery Logs (Resend / SMTP Status) ----------
+
+export async function adminRecordInviteEmailLog(
+  workspaceId,
+  toEmail,
+  logEntry,
+  demoMode = false
+) {
+  const cleanEmail = String(toEmail || "").trim().toLowerCase();
+  if (!workspaceId || !cleanEmail || !logEntry) return;
+  const key = emailMapKey(cleanEmail);
+  const normalized = {
+    toEmail: cleanEmail,
+    provider: String(logEntry.provider || ""),
+    status: String(logEntry.status || ""),
+    lastEvent: String(logEntry.lastEvent || logEntry.status || ""),
+    resendId: String(logEntry.resendId || logEntry.id || ""),
+    sentAt: String(logEntry.sentAt || new Date().toISOString()),
+    checkedAt: String(logEntry.checkedAt || new Date().toISOString()),
+    error: String(logEntry.error || ""),
+  };
+
+  if (demoMode) {
+    const state = readDemoState();
+    state.workspaces = (state.workspaces || []).map((w) => {
+      if (w.id !== workspaceId) return w;
+      return {
+        ...w,
+        inviteEmailLogs: {
+          ...w.inviteEmailLogs,
+          [key]: normalized,
+        },
+      };
+    });
+    writeDemoState(state);
+    return;
+  }
+
+  await updateDoc(doc(db, "workspaces", workspaceId), {
+    [`inviteEmailLogs.${key}`]: normalized,
+  });
+}
