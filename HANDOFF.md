@@ -1,8 +1,8 @@
 # Menifee-Fit — Project Handoff
 
-**Last Updated:** December 4, 2026  
+**Last Updated:** December 4, 2026 (Evening Session)  
 **Branch:** `main` (in sync with `origin/main`)  
-**Latest Commit:** `cb89d1d` — *Add standalone Super Admin login portal and fix plain-code copy/paste UX*  
+**Latest Commit:** `e0fd33f` — *Hide redundant teacher badge on own roster and remove duplicate per-period remove-all button*  
 **Build & Lint Status:** Clean (`npm run lint` → 0 errors / 0 warnings; `npm run build` → succeeds, PWA precache generated)  
 **Production Domains:** `https://menifee-fit.crosstechnow.com` & `https://menifee-fit.vercel.app`
 
@@ -38,9 +38,20 @@ Menifee-Fit is a functional, offline-first PE & FitnessGram Progressive Web App 
 6. **Standalone Super Admin Login Portal & Copy/Paste UX (`cb89d1d`)**
    - Added dedicated `/admin` route (`vercel.json` + `App.jsx`) where Super Admin signs directly into the Admin Console without being tied to any individual school workspace, rejecting non-admin logins cleanly.
    - Fixed plain School Access Code copy/paste UX across Super Admin, Reports, and Public Records screens.
-7. **Security Rules Hardening & Aeries Multi-Period Class List Uploader (Latest)**
-   - Hardened `firestore.rules` (`isInvitedTeacherJoining()` self-only join checks + pending-email / join-code validation, plus `users/{uid}` `disabled` & `isSuperAdmin` self-write protections) and updated `joinWorkspaceByCode()` in `src/lib/dataStore.js`.
-   - Added Aeries `"Class List by Section"` parser (`isAeriesClassListText`, `parseAeriesClassList`) in `src/lib/csvParser.js` and dedicated **Upload Class List from Aeries** multi-period import UI in `src/components/PeriodRosterManager.jsx`.
+7. **Security Rules Hardening & Aeries Multi-Period Class List Uploader (`5b1ccd3`)**
+   - Hardened `firestore.rules` (`isInvitedTeacherJoining()` self-only join checks + pending-email / join-code validation + disabled-user check, plus `users/{uid}` `disabled` & `isSuperAdmin` self-write protections) and updated `joinWorkspaceByCode()` in `src/lib/dataStore.js`.
+   - Added Aeries `"Class List by Section"` parser (`isAeriesClassListText`, `parseAeriesClassList`) in `src/lib/csvParser.js` supporting 1-column & 2-up rows, multi-page section merging, compound/hyphenated/suffix `"Last, First"` splitting, Gender/Grade normalization, and `Total Students` verification (verified against a real 6-period / 164-student Harvest Hill export).
+   - Added dedicated **Upload Class List from Aeries** multi-period import UI in `src/components/PeriodRosterManager.jsx` with built-in export instructions, per-period checkboxes, target period remapping, student preview tables, and auto-detection if dropped/pasted into the regular CSV uploader.
+8. **Roster Bulk Management, Same-School Teacher Move & UI Cleanup (`7790923`, `e0fd33f`)**
+   - Added `bulkDeleteStudents()` and `bulkMoveStudentsToTeacher()` in `src/lib/dataStore.js`.
+   - Added multi-select row checkboxes + header **Select All** checkbox with a bulk action bar (**Remove Selected (N)** and **Move to Teacher / Period**) in `src/components/PeriodRosterManager.jsx`.
+   - Added **Remove All Periods (N)** (with `REMOVE` typed confirmation) in the top Class Rosters bar, and a direct per-student **Move** modal to transfer ownership + period to another active teacher in the same school.
+   - Cleaned up roster rows: hid the redundant teacher-name badge when a teacher views their own students in **My Students** mode (still shown for Super Admin, **All School**, and **Shared With Me** students) and removed the redundant per-period remove-all button.
+
+### Session Verification Notes (Dec 4, 2026)
+- **Automated Invite Emails:** Confirmed working end-to-end (initial missed email was simply a typo in the test address; re-testing with the correct email delivered cleanly).
+- **Firebase Dynamic Links Shutdown Banner:** Confirmed **not applicable** to Menifee-Fit (app uses standard web Google Sign-In via `GoogleAuthProvider` and same-origin `/__/auth/*` proxy, with zero email-link auth, Dynamic Links, or Cordova usage).
+- **Watch Item — Transient Super Admin First-Login Auth Error:** User saw a brief authorization error once when signing in as Super Admin that resolved immediately on page refresh (likely Firestore rules propagation delay, first-login token-handoff race on `upsertUserRecord`, or stale PWA SW cache). Capture the exact error message if it recurs; if it's `Access Restricted / Missing or insufficient permissions`, add an ID-token refresh + retry on `upsertUserRecord` in `src/App.jsx`.
 
 ---
 
@@ -61,16 +72,18 @@ Menifee-Fit is a functional, offline-first PE & FitnessGram Progressive Web App 
 
 ## 3. Modified & Key Project Files
 
-The working tree is currently clean (`git status` has no uncommitted changes). Below are the most recently modified files (from commits `a3544e8` → `cb89d1d`) and core architecture modules:
+The working tree is currently clean (`git status` has no uncommitted changes). Below are the most recently modified files (from commits `a3544e8` → `e0fd33f`) and core architecture modules:
 
 ### Recently Modified (Latest Feature Cycle)
-- **`src/App.jsx`** — Main application shell, route parsing (`/`, `/records`, `/admin`), Google redirect auth lifecycle, standalone Super Admin login portal, workspace/year/student/activity subscriptions, debounced `publicRecords` auto-sync, and settings modal.
+- **`src/components/PeriodRosterManager.jsx`** — Aeries multi-period Class List uploader (with instructions, checkboxes, period mapping, preview), multi-select checkboxes + bulk remove/move bar, Remove All Periods (`REMOVE` prompt), per-student Move-to-Teacher modal, and cleaner student row badges.
+- **`src/lib/csvParser.js`** — Aeries `"Class List by Section"` detector & parser (`isAeriesClassListText`, `parseAeriesClassList`) plus `Stu Id` / `Gndr` / `Student Name` support in `parseRosterText`.
+- **`src/lib/dataStore.js`** — Complete Firestore + Demo Mode data layer, including `bulkDeleteStudents()`, `bulkMoveStudentsToTeacher()`, `lastJoinedWithCode` in `joinWorkspaceByCode()`, and public records sync/lookup.
+- **`firestore.rules`** — Hardened rules for `publicRecords/{code}`, `accountRequests`, `users/{uid}` (strict `disabled` & `isSuperAdmin` protection), and `workspaces` (`isInvitedTeacherJoining()` self-only join + pending-email / join-code validation).
+- **`src/App.jsx`** — Main application shell, route parsing (`/`, `/records`, `/admin`), Google redirect auth lifecycle, standalone Super Admin login portal, workspace/year/student/activity subscriptions, debounced `publicRecords` auto-sync, `isSuperAdmin` prop passed to `PeriodRosterManager`, and settings modal.
 - **`src/components/SuperAdminPanel.jsx`** — Super Admin Console: school workspace CRUD, teacher invite/transfer/suspend/disable, `accountRequests` approval queue, school support mode switcher, and School Access Code management.
 - **`src/components/PublicRecordsPage.jsx`** — Student-facing `/records` view with `sessionStorage` code unlock, school branding header, and filters by exercise, teacher, period (1–6), and gender.
 - **`src/components/ReportsView.jsx`** — Period/school-wide reports, gender & grade rankings, public records toggle/copy-code controls, per-teacher hide toggle, batch report generation, and CSV exports.
-- **`src/lib/dataStore.js`** — Complete Firestore + Demo Mode data layer (workspaces, users, account requests, school years, students, activities, report batches, public records sync/lookup).
 - **`src/lib/recordsUtils.js`** — Access code normalization/generation (`normalizeRecordsAccessCode`, `generateRecordsAccessCode`), anonymous record aggregation (`computeAnonymousPublicRecords`), and snapshot hashing (`buildPublicRecordsHash`).
-- **`firestore.rules`** — Security rules for `publicRecords/{code}`, `accountRequests`, `users`, and `workspaces` (with subcollections).
 - **`vercel.json`** — Rewrites for `/__/firebase/init.json`, `/__/auth/:path*`, `/records`, and `/admin`.
 - **`api/firebase-init.js`** — Dynamic Firebase web config JSON matching request host.
 - **`api/send-invite.js`** & **`src/lib/inviteEmail.js`** — Verified Super Admin teacher invite email API (Resend / Gmail SMTP) and client Gmail-draft fallback.
@@ -86,37 +99,29 @@ The working tree is currently clean (`git status` has no uncommitted changes). B
 
 ## 4. Exact Next Steps
 
-### Step 1: Production Deployment & Config Verification (Immediate)
-1. **Publish Latest `firestore.rules` in Firebase Console**
-   - Copy the current `firestore.rules` (updated in `8e2ebc9`) to **Firebase Console → Firestore Database → Rules** and click **Publish**.
-   - Confirm `publicRecords/{code}` has `allow get: if true; allow list: if isSuperAdmin();` and `accountRequests` allows pending creates.
-2. **Configure Automated Invite Emails in Vercel (Optional if using Gmail button)**
-   - In **Vercel → Project Settings → Environment Variables**, configure either:
-     - `GMAIL_USER` + `GMAIL_APP_PASSWORD` (Google 16-char App Password), **or**
-     - `RESEND_API_KEY` + `RESEND_FROM`
-   - Redeploy Vercel after adding variables and test sending an invite from `/admin`.
-3. **Run Production Smoke Tests on `menifee-fit.crosstechnow.com`**
-   - **Super Admin (`/admin`):** Sign in with `ddprophoto@gmail.com` → verify direct landing in Admin Console → verify non-admin email is rejected on `/admin` → enter a school in Support Mode and exit back to Admin Console.
-   - **Teacher Sign-In (Desktop + iOS Safari/Firefox + Installed PWA):** Verify Google Sign-In works via same-origin `/__/auth/handler` and Request Account form creates a pending item visible in Super Admin.
-   - **Public Student Records (`/records`):** Enable public records for a school → copy plain School Access Code → open `/records` in an incognito window → paste code → verify anonymous records display by activity, teacher, period, and gender → record a new high score as a teacher and confirm `/records` reflects the update after refresh.
+### Step 1: Production Deployment & Smoke Test Verification (Immediate)
+1. **Confirm Latest Hardened `firestore.rules` Are Published in Firebase Console**
+   - Ensure the rules from commit `5b1ccd3` are pasted and published in **Firebase Console → Firestore Database → Rules**.
+2. **Smoke Test New Roster Features on `menifee-fit.crosstechnow.com`**
+   - Upload an Aeries `Class List by Section` `.txt` file under **Rosters → Upload Class List from Aeries** and confirm all periods populate cleanly.
+   - Test **Select All → Remove Selected**, **Move** (single & bulk) to another teacher in the same school, and **Remove All Periods**.
+   - Verify teacher-name badge is hidden on a teacher's own roster and visible for Super Admin / **All School** / **Shared With Me**.
+3. **Smoke Test Core Flows & Capture Any Transient Auth Error**
+   - Verify `/admin`, teacher sign-in on iOS Safari/Firefox/PWA, and `/records` with a School Access Code.
+   - If the transient Super Admin first-login authorization error appears again, note its exact text so we can add an ID-token refresh + retry on `upsertUserRecord` in `src/App.jsx`.
 
-### Step 2: Security Rules Hardening (Done in Code — Publish in Step 1)
-- [x] Tightened `isInvitedTeacherJoining()` in `firestore.rules` to enforce:
-  - Caller is not suspended in the workspace and not disabled in `users/{uid}`.
-  - Caller can only append their own `uid` to `teacherUids` (preserving all existing members) and can only set their own key in `teacherEmails` (matching their auth email) and `teacherNames`.
-  - Requires either a verified pending email invite (`pendingTeacherEmails` removing only the caller's email, plus optional removal of at most one `pendingTeacherNames` key) **or** a matching 6-character School Join Code (`lastJoinedWithCode == resource.data.joinCode`, paired with `joinWorkspaceByCode` in `src/lib/dataStore.js`).
-- [x] Tightened `users/{uid}` `create` and `update` rules in `firestore.rules` so non-admins cannot set `isSuperAdmin: true`, spoof `uid`, or alter their `disabled` flag (even when `disabled` is absent on legacy user docs).
-
-### Step 3: Documentation & Code Quality Improvements
-1. **Update `SETUP_GUIDE.md` and `README.md`**
-   - Document the standalone Super Admin portal (`/admin`), the Access-Code-Gated Student Public Records board (`/records`), per-teacher opt-out controls, and multi-teacher School Accounts / student sharing.
-2. **Code-Split the Production Bundle**
-   - `npm run build` currently emits a single `~1.13 MB` JS chunk (`dist/assets/index-*.js`, triggering Vite's >500 kB warning).
-   - Lazy-load `SuperAdminPanel`, `PublicRecordsPage`, and `ReportsView` via `React.lazy` + `Suspense` so teachers opening the app on the field load a much smaller initial bundle.
-3. **Add Automated Unit Tests (Vitest)**
-   - Add Vitest to cover pure business logic in `src/lib/recordsUtils.js` (zero-PII guarantees, best-score tie/min/max logic, hidden teachers), `src/lib/csvParser.js`, `src/lib/formatters.js`, and `src/lib/reportUtils.js`.
-4. **Verify Multi-Year Behavior for Public Records**
-   - Currently, `App.jsx` syncs `publicRecords/{code}` only for the currently selected non-archived `activeYear`. Decide whether schools want all-time school records across archived years or strictly current-year records, and document/implement accordingly.
+### Step 2: Optional UX & Polish Follow-Ups
+1. **Scroll-to-Banner on `SuperAdminPanel.jsx` Invite Actions**
+   - When clicking **Send Sign-In Email** down in a school card, scroll the top status/fallback banner into view (or show inline feedback next to the button) so admins always see confirmation/errors immediately.
+2. **Update `SETUP_GUIDE.md` and `README.md`**
+   - Document `/admin`, `/records`, **Upload Class List from Aeries** (with teacher export instructions), bulk roster management, and same-school teacher transfers.
+3. **Code-Split the Production Bundle**
+   - `npm run build` currently emits a single `~1.16 MB` JS chunk (`dist/assets/index-*.js`, triggering Vite's >500 kB warning).
+   - Lazy-load `SuperAdminPanel`, `PublicRecordsPage`, and `ReportsView` via `React.lazy` + `Suspense` so teachers on the field load a smaller initial bundle.
+4. **Add Automated Unit Tests (Vitest)**
+   - Cover pure business logic in `src/lib/csvParser.js` (Aeries + CSV), `src/lib/recordsUtils.js` (zero-PII guarantees, min/max records, hidden teachers), `src/lib/formatters.js`, and `src/lib/reportUtils.js`.
+5. **Decide Multi-Year Scope for Public Records**
+   - Currently `App.jsx` syncs `publicRecords/{code}` only for the active non-archived `activeYear`. Decide whether schools want current-year records only or all-time records across archived years.
 
 ---
 
