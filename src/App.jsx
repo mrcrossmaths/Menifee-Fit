@@ -46,6 +46,7 @@ import ReportsView from "./components/ReportsView";
 import SuperAdminPanel from "./components/SuperAdminPanel";
 import BatchReportViewer from "./components/BatchReportViewer";
 import PublicRecordsPage from "./components/PublicRecordsPage";
+import HelpGuideModal from "./components/HelpGuideModal";
 
 const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending_ts";
 const REDIRECT_PENDING_TTL_MS = 5 * 60 * 1000;
@@ -169,6 +170,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedPeriod, setSelectedPeriod] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [settingsNameDraft, setSettingsNameDraft] = useState("");
   const [settingsSchoolDraft, setSettingsSchoolDraft] = useState("");
   const [settingsTeacherNameDraft, setSettingsTeacherNameDraft] = useState("");
@@ -644,6 +646,7 @@ export default function App() {
     setWorkspace(null);
     setOwnWorkspaceId("");
     setActiveYearId("");
+    setHelpOpen(false);
     if (demoMode) {
       setDemoMode(false);
       return;
@@ -1781,6 +1784,17 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
+                    setHelpOpen(true);
+                  }}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 transition"
+                >
+                  ❓ Help &amp; Features
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
                     handleSignOut();
                   }}
                   className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-black/25 hover:bg-black/35 transition ml-auto"
@@ -1861,6 +1875,14 @@ export default function App() {
                     </button>
                   </>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 transition"
+                >
+                  ❓ Help &amp; Features
+                </button>
 
                 <button
                   type="button"
@@ -2364,6 +2386,28 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Signed-In Floating Help & Features Button (Desktop) + Guide Modal */}
+      <button
+        type="button"
+        onClick={() => setHelpOpen(true)}
+        style={{ backgroundColor: headerBgColor }}
+        aria-label="Open Help and Feature Guide"
+        className="no-print hidden xl:inline-flex items-center gap-1.5 fixed bottom-5 left-5 z-40 px-4 py-2.5 rounded-full text-white text-xs font-bold shadow-lg border border-white/25 hover:opacity-95 transition"
+      >
+        <span aria-hidden="true">❓</span>
+        <span>Help &amp; Features</span>
+      </button>
+
+      <HelpGuideModal
+        isOpen={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        activeTab={effectiveTab}
+        isSuperAdmin={isSuperAdmin}
+        isStandaloneAdminMode={isStandaloneAdminMode}
+        brandColor={headerBgColor}
+        schoolName={workspace?.schoolName || workspace?.name || ""}
+        userEmail={user?.email || ""}
+      />
     </div>
   );
 }
