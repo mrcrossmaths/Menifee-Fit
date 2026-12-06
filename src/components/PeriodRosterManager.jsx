@@ -45,7 +45,6 @@ export default function PeriodRosterManager({
   // Single student form
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
-  const [studentId, setStudentId] = useState("");
   const [gender, setGender] = useState("Female");
   const [gradeLevel, setGradeLevel] = useState("7");
   const [group, setGroup] = useState("");
@@ -261,8 +260,8 @@ export default function PeriodRosterManager({
           ? !s.group
           : s.group === filterGroup);
       const hay = `${s.firstName || ""} ${s.lastName || ""} ${
-        s.studentId || ""
-      } ${s.gradeLevel || ""}`.toLowerCase();
+        s.gradeLevel || ""
+      }`.toLowerCase();
       const matchesSearch = !q || hay.includes(q);
       return matchesGender && matchesGroup && matchesSearch;
     });
@@ -400,7 +399,6 @@ export default function PeriodRosterManager({
           period: selectedPeriod,
           firstName: firstName.trim(),
           lastName: lastName.trim(),
-          studentId: studentId.trim(),
           gender: normalizeGender(gender),
           gradeLevel: normalizeGrade(gradeLevel),
           group,
@@ -413,7 +411,6 @@ export default function PeriodRosterManager({
       );
       setFirstName("");
       setLastName("");
-      setStudentId("");
     } catch (err) {
       alert("Error adding student: " + err.message);
     } finally {
@@ -516,8 +513,8 @@ export default function PeriodRosterManager({
         `Imported Aeries Class List across ${sortedPeriods.length} period${
           sortedPeriods.length === 1 ? "" : "s"
         }: ${totalAdded} added${
-          totalUpdated > 0 ? `, ${totalUpdated} existing updated by Student ID` : ""
-        } (${periodSummaries.join(", ")}).`
+          totalUpdated > 0 ? `, ${totalUpdated} existing updated by name` : ""
+        } (${periodSummaries.join(", ")}). Student IDs were automatically discarded for privacy.`
       );
       setRawAeriesText("");
       setAeriesFilename("");
@@ -573,7 +570,7 @@ export default function PeriodRosterManager({
       );
       setImportFeedback(
         `Imported into Period ${selectedPeriod}: ${addedCount} added${
-          updatedCount > 0 ? `, ${updatedCount} existing updated by Student ID` : ""
+          updatedCount > 0 ? `, ${updatedCount} existing updated by name` : ""
         }.`
       );
       setRawImportText("");
@@ -587,11 +584,10 @@ export default function PeriodRosterManager({
 
   const handleExportPeriodRoster = () => {
     const rows = [
-      ["First Name", "Last Name", "Student ID", "Gender", "Grade Level", "Group"],
+      ["First Name", "Last Name", "Gender", "Grade Level", "Group"],
       ...periodStudents.map((s) => [
         s.firstName || "",
         s.lastName || "",
-        s.studentId || "",
         s.gender || "",
         s.gradeLevel || "",
         s.group || "",
@@ -608,7 +604,6 @@ export default function PeriodRosterManager({
     setEditDraft({
       firstName: stu.firstName || "",
       lastName: stu.lastName || "",
-      studentId: stu.studentId || "",
       gender: normalizeGender(stu.gender) || "Female",
       gradeLevel: stu.gradeLevel || "",
       group: stu.group || "",
@@ -625,7 +620,6 @@ export default function PeriodRosterManager({
         {
           firstName: editDraft.firstName.trim(),
           lastName: editDraft.lastName.trim(),
-          studentId: editDraft.studentId.trim(),
           gender: normalizeGender(editDraft.gender),
           gradeLevel: normalizeGrade(editDraft.gradeLevel),
           group: editDraft.group,
@@ -1226,7 +1220,7 @@ export default function PeriodRosterManager({
                   Select <strong>Text File</strong> (or comma-delimited <code>.txt</code> / <code>.csv</code>) as the export format and run the report.
                 </li>
                 <li>
-                  Upload that downloaded file below—Menifee-Fit automatically reads each <strong>Period</strong>, splits <code>Last, First</code> names, and maps <strong>Student ID, Grade, and Gender</strong>.
+                  Upload that downloaded file below—Menifee-Fit automatically reads each <strong>Period</strong>, splits <code>Last, First</code> names, and maps <strong>Grade and Gender</strong> (Student IDs are automatically discarded for student privacy).
                 </li>
               </ol>
             </div>
@@ -1485,22 +1479,18 @@ export default function PeriodRosterManager({
                                 <tr>
                                   <th className="py-1.5 px-3">First Name</th>
                                   <th className="py-1.5 px-3">Last Name</th>
-                                  <th className="py-1.5 px-3">Student ID</th>
                                   <th className="py-1.5 px-3">Gender</th>
                                   <th className="py-1.5 px-3">Grade</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {sec.students.map((stu, idx) => (
-                                  <tr key={stu.studentId || idx}>
+                                  <tr key={`${stu.lastName}-${stu.firstName}-${idx}`}>
                                     <td className="py-1 px-3 font-medium">
                                       {stu.firstName}
                                     </td>
                                     <td className="py-1 px-3 font-medium">
                                       {stu.lastName}
-                                    </td>
-                                    <td className="py-1 px-3 font-mono text-slate-600">
-                                      {stu.studentId || "—"}
                                     </td>
                                     <td className="py-1 px-3">
                                       {stu.gender || "—"}
@@ -1540,7 +1530,7 @@ export default function PeriodRosterManager({
                     Drop a CSV / TXT file here
                   </p>
                   <p className="text-xs text-slate-500">
-                    Columns: First Name, Last Name, Student ID, Gender, Grade Level
+                    Columns: First Name, Last Name, Gender, Grade Level (any Student ID column is ignored)
                   </p>
                   <input
                     ref={fileInputRef}
@@ -1586,7 +1576,7 @@ export default function PeriodRosterManager({
                     setImportFeedback("");
                   }}
                   placeholder={
-                    "First Name, Last Name, Student ID, Gender, Grade Level\nMaya, Lin, 104821, Female, 7\nLiam, Vance, 104822, Male, 7"
+                    "First Name, Last Name, Gender, Grade Level\nMaya, Lin, Female, 7\nLiam, Vance, Male, 7"
                   }
                   className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono"
                 />
@@ -1641,7 +1631,6 @@ export default function PeriodRosterManager({
                       <tr>
                         <th className="py-1.5 px-3">First Name</th>
                         <th className="py-1.5 px-3">Last Name</th>
-                        <th className="py-1.5 px-3">Student ID</th>
                         <th className="py-1.5 px-3">Gender</th>
                         <th className="py-1.5 px-3">Grade</th>
                       </tr>
@@ -1654,9 +1643,6 @@ export default function PeriodRosterManager({
                           </td>
                           <td className="py-1.5 px-3 font-medium">
                             {row.lastName}
-                          </td>
-                          <td className="py-1.5 px-3 font-mono text-slate-600">
-                            {row.studentId || "—"}
                           </td>
                           <td className="py-1.5 px-3">{row.gender || "—"}</td>
                           <td className="py-1.5 px-3">
@@ -1682,7 +1668,7 @@ export default function PeriodRosterManager({
           onSubmit={handleAddSingle}
           className="border-t border-slate-200 pt-3 grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end"
         >
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-3">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               First Name *
             </label>
@@ -1695,7 +1681,7 @@ export default function PeriodRosterManager({
               className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
             />
           </div>
-          <div className="sm:col-span-2">
+          <div className="sm:col-span-3">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Last Name *
             </label>
@@ -1706,18 +1692,6 @@ export default function PeriodRosterManager({
               onChange={(e) => setLastName(e.target.value)}
               placeholder="Lin"
               className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm"
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Student ID
-            </label>
-            <input
-              type="text"
-              value={studentId}
-              onChange={(e) => setStudentId(e.target.value)}
-              placeholder="104821"
-              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm font-mono"
             />
           </div>
           <div className="sm:col-span-2">
@@ -1788,7 +1762,7 @@ export default function PeriodRosterManager({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name or ID..."
+              placeholder="Search student name or grade..."
               className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
             />
             <select
@@ -1930,7 +1904,6 @@ export default function PeriodRosterManager({
                     />
                   </th>
                   <th className="py-2.5 px-4">Student</th>
-                  <th className="py-2.5 px-4">Student ID</th>
                   <th className="py-2.5 px-4">Gender</th>
                   <th className="py-2.5 px-4">Grade</th>
                   <th className="py-2.5 px-4">Group</th>
@@ -1978,19 +1951,6 @@ export default function PeriodRosterManager({
                               placeholder="Last"
                             />
                           </div>
-                        </td>
-                        <td className="py-2 px-4">
-                          <input
-                            type="text"
-                            value={editDraft.studentId}
-                            onChange={(e) =>
-                              setEditDraft((d) => ({
-                                ...d,
-                                studentId: e.target.value,
-                              }))
-                            }
-                            className="w-24 border border-slate-300 rounded px-2 py-1 text-xs font-mono bg-white"
-                          />
                         </td>
                         <td className="py-2 px-4">
                           <select
@@ -2122,9 +2082,6 @@ export default function PeriodRosterManager({
                             )}
                           </div>
                         )}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
-                        {stu.studentId || "—"}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-700">
                         {stu.gender || "—"}

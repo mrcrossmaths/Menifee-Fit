@@ -190,7 +190,6 @@ export default function ActivityRunner({
             id,
             firstName: snap.firstName || "",
             lastName: snap.lastName || "",
-            studentId: snap.studentId || "",
             gender: snap.gender || "",
             gradeLevel: snap.gradeLevel || "",
             group: snap.group || "",
@@ -208,8 +207,8 @@ export default function ActivityRunner({
     const filtered = activityStudents.filter((s) => {
       if (!q) return true;
       const hay = `${s.firstName || ""} ${s.lastName || ""} ${
-        s.studentId || ""
-      } ${s.group || ""}`.toLowerCase();
+        s.group || ""
+      }`.toLowerCase();
       return hay.includes(q);
     });
 
@@ -260,7 +259,6 @@ export default function ActivityRunner({
     const existing = resultsMap?.[student.id] || {};
     return {
       studentDocId: student.id,
-      studentId: student.studentId || existing.studentId || "",
       firstName: student.firstName || existing.firstName || "",
       lastName: student.lastName || existing.lastName || "",
       gender: student.gender || existing.gender || "",
@@ -904,10 +902,13 @@ export default function ActivityRunner({
                       {stu.lastName}, {stu.firstName}
                     </div>
                     <div className="text-xs text-slate-500">
-                      {stu.studentId ? `ID: ${stu.studentId}` : "No ID"}
-                      {stu.gradeLevel ? ` • Grade ${stu.gradeLevel}` : ""}
-                      {stu.gender ? ` • ${stu.gender}` : ""}
-                      {stu.group ? ` • ${stu.group}` : ""}
+                      {[
+                        stu.gradeLevel ? `Grade ${stu.gradeLevel}` : "",
+                        stu.gender || "",
+                        stu.group || "",
+                      ]
+                        .filter(Boolean)
+                        .join(" • ") || "—"}
                     </div>
                   </div>
 

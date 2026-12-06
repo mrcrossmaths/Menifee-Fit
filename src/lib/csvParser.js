@@ -56,7 +56,9 @@ const HEADER_ALIASES = {
     "surname",
     "family name",
   ],
-  studentId: [
+  // Recognized ONLY so raw Aeries / CSV exports containing a Student ID column
+  // can be uploaded without manual editing — values are ALWAYS discarded and never stored.
+  ignoredStudentId: [
     "student id",
     "studentid",
     "stu id",
@@ -174,7 +176,7 @@ export function parseAeriesClassList(rawText) {
   const warnings = [];
 
   let currentSection = null;
-  let columnGroups = null; // Array of { studentId, fullName, gradeLevel, gender }
+  let columnGroups = null; // Array of { ignoredStudentId, fullName, gradeLevel, gender }
 
   const ensureSection = ({ sectionNum = "", periodRaw = "", semester = "", course = "" }) => {
     const cleanSection = String(sectionNum || "").trim();
@@ -228,7 +230,7 @@ export function parseAeriesClassList(rawText) {
     return groups.length > 0 ? groups : null;
   };
 
-  lines.forEach((line, lineIdx) => {
+  lines.forEach((line) => {
     const cells = splitLine(line, delimiter);
     if (cells.length === 0) return;
 
@@ -330,11 +332,12 @@ export function parseAeriesClassList(rawText) {
     }
 
     // 5. Column header row: "Stu Id,Student Name,Grade,Gndr,Stu Id,Student Name,Grade,Gndr"
+    // Note: Stu Id columns are recognized solely to map surrounding columns and are discarded.
     const detectedGroups = parseColumnHeaderGroups(cells);
     if (
       detectedGroups &&
       detectedGroups[0] &&
-      (detectedGroups[0].studentId !== undefined ||
+      (detectedGroups[0].ignoredStudentId !== undefined ||
         detectedGroups[0].fullName !== undefined ||
         detectedGroups[0].firstName !== undefined) &&
       (detectedGroups[0].gradeLevel !== undefined ||
@@ -367,8 +370,6 @@ export function parseAeriesClassList(rawText) {
     }
 
     columnGroups.forEach((grp) => {
-      const rawSid =
-        grp.studentId !== undefined ? (cells[grp.studentId] || "").trim() : "";
       const rawFullName =
         grp.fullName !== undefined ? (cells[grp.fullName] || "").trim() : "";
       let firstName =
@@ -383,12 +384,7 @@ export function parseAeriesClassList(rawText) {
       }
 
       // Skip empty second-column slots on 1-column rows
-      if (!rawSid && !firstName && !lastName) return;
-
-      if (!firstName && !lastName) {
-        warnings.push(`Line ${lineIdx + 1}: Skipped row with empty student name.`);
-        return;
-      }
+      if (!firstName && !lastName) return;
 
       const gender =
         grp.gender !== undefined ? normalizeGender(cells[grp.gender] || "") : "";
@@ -397,16 +393,13 @@ export function parseAeriesClassList(rawText) {
           ? normalizeGrade(cells[grp.gradeLevel] || "")
           : "";
 
-      const dedupeKey = rawSid
-        ? `id:${rawSid.toLowerCase()}`
-        : `name:${lastName.toLowerCase()}|${firstName.toLowerCase()}`;
+      const dedupeKey = `name:${lastName.toLowerCase()}|${firstName.toLowerCase()}|${gradeLevel.toLowerCase()}`;
       if (currentSection.seenIds.has(dedupeKey)) return;
       currentSection.seenIds.add(dedupeKey);
 
       currentSection.students.push({
         firstName,
         lastName,
-        studentId: rawSid,
         gender,
         gradeLevel,
         group: "",
@@ -451,9 +444,9 @@ export function parseAeriesClassList(rawText) {
 }
 
 /**
- * Parses raw CSV/TSV text into normalized student rows.
+ * Parses raw CSV/TSV text into normalized student rows (never imports Student IDs).
  * Expected default column order when no header row is present:
- * First Name, Last Name, Student ID, Gender, Grade Level [, Group]
+ * First Name, Last Name, Gender, Grade Level [, Group]
  */
 export function parseRosterText(rawText) {
   const lines = String(rawText || "")
@@ -487,10 +480,9 @@ export function parseRosterText(rawText) {
     : {
         firstName: 0,
         lastName: 1,
-        studentId: 2,
-        gender: 3,
-        gradeLevel: 4,
-        group: 5,
+        gender: 2,
+        gradeLevel: 3,
+        group: 4,
       };
 
   const students = [];
@@ -509,18 +501,24 @@ export function parseRosterText(rawText) {
       firstName = split.firstName;
       lastName = split.lastName;
     }
-    const studentId =
-      colIdx.studentId !== undefined ? (parts[colIdx.studentId] || "").trim() : "";
+
+    // If pasting headerless legacy rows where column 2 is a 4+ digit ID number, skip it cleanly
+    const looksLikeLegacyIdCol =
+      !hasHeader &&
+      parts.length >= 5 &&
+      /^\d{4,}$/.test((parts[2] || "").trim()) &&
+      !normalizeGender(parts[2] || "");
+
+    const genderCol = looksLikeLegacyIdCol ? 3 : colIdx.gender;
+    const gradeCol = looksLikeLegacyIdCol ? 4 : colIdx.gradeLevel;
+    const groupCol = looksLikeLegacyIdCol ? 5 : colIdx.group;
+
     const gender =
-      colIdx.gender !== undefined
-        ? normalizeGender(parts[colIdx.gender] || "")
-        : "";
+      genderCol !== undefined ? normalizeGender(parts[genderCol] || "") : "";
     const gradeLevel =
-      colIdx.gradeLevel !== undefined
-        ? normalizeGrade(parts[colIdx.gradeLevel] || "")
-        : "";
+      gradeCol !== undefined ? normalizeGrade(parts[gradeCol] || "") : "";
     const group =
-      colIdx.group !== undefined ? (parts[colIdx.group] || "").trim() : "";
+      groupCol !== undefined ? (parts[groupCol] || "").trim() : "";
 
     // Handle "First Last" in first column if lastName missing and only 1 name col
     if (firstName && !lastName && firstName.includes(" ") && !hasHeader) {
@@ -537,7 +535,6 @@ export function parseRosterText(rawText) {
     students.push({
       firstName,
       lastName,
-      studentId,
       gender,
       gradeLevel,
       group,
@@ -548,11 +545,11 @@ export function parseRosterText(rawText) {
 }
 
 export const SAMPLE_ROSTER_CSV = [
-  ["First Name", "Last Name", "Student ID", "Gender", "Grade Level"],
-  ["Maya", "Lin", "104821", "Female", "7"],
-  ["Liam", "Vance", "104822", "Male", "7"],
-  ["Sofia", "Ramirez", "104823", "Female", "7"],
-  ["Noah", "Patel", "104824", "Male", "8"],
-  ["Ava", "Brooks", "104825", "Female", "8"],
-  ["Ethan", "Morales", "104826", "Male", "7"],
+  ["First Name", "Last Name", "Gender", "Grade Level"],
+  ["Maya", "Lin", "Female", "7"],
+  ["Liam", "Vance", "Male", "7"],
+  ["Sofia", "Ramirez", "Female", "7"],
+  ["Noah", "Patel", "Male", "8"],
+  ["Ava", "Brooks", "Female", "8"],
+  ["Ethan", "Morales", "Male", "7"],
 ];

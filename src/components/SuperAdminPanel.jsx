@@ -5,6 +5,7 @@ import {
   adminDeleteAccountRequest,
   adminDeleteWorkspace,
   adminMoveTeacherToSchool,
+  adminPurgeLegacyStudentIds,
   adminRecordInviteEmailLog,
   adminRemoveTeacherFromWorkspace,
   adminToggleDisableUser,
@@ -14,6 +15,7 @@ import {
   subscribeAccountRequests,
   subscribeAllUsers,
   subscribeAllWorkspaces,
+  syncWorkspaceJoinCodeIndex,
 } from "../lib/dataStore";
 import { isSuperAdminEmail } from "../lib/defaults";
 import {
@@ -181,6 +183,8 @@ export default function SuperAdminPanel({
   const [addingWsId, setAddingWsId] = useState("");
   const [userSchoolDrafts, setUserSchoolDrafts] = useState({});
   const [movingKey, setMovingKey] = useState("");
+  const [purgingIds, setPurgingIds] = useState(false);
+  const syncedJoinCodesRef = useRef(new Set());
 
   useEffect(() => {
     const unsubWs = subscribeAllWorkspaces(setWorkspaces, demoMode);
@@ -192,6 +196,49 @@ export default function SuperAdminPanel({
       unsubReqs();
     };
   }, [demoMode]);
+
+  // Keep workspaceJoinCodes index synced for all existing schools (privacy-hardened join lookup)
+  useEffect(() => {
+    if (demoMode || !Array.isArray(workspaces) || workspaces.length === 0) return;
+    workspaces.forEach((ws) => {
+      const code = String(ws?.joinCode || "").trim().toUpperCase();
+      if (!ws?.id || !code) return;
+      const cacheKey = `${ws.id}:${code}`;
+      if (syncedJoinCodesRef.current.has(cacheKey)) return;
+      syncedJoinCodesRef.current.add(cacheKey);
+      syncWorkspaceJoinCodeIndex(ws.id, code, false);
+    });
+  }, [workspaces, demoMode]);
+
+  const handlePurgeLegacyStudentIds = async () => {
+    if (workspaces.length === 0) return;
+    if (
+      !confirm(
+        `Scan all ${workspaces.length} school workspace(s) and permanently remove any legacy Student ID fields from student rosters, activity results, and saved report batches? Student names and fitness scores will NOT be touched.`
+      )
+    ) {
+      return;
+    }
+    setPurgingIds(true);
+    setStatusMsg("");
+    try {
+      const res = await adminPurgeLegacyStudentIds(
+        workspaces.map((w) => w.id),
+        demoMode
+      );
+      const total =
+        res.studentsCleaned + res.activitiesCleaned + res.reportBatchesCleaned;
+      setStatusMsg(
+        total === 0
+          ? "Privacy check complete: zero legacy Student IDs found across all school workspaces."
+          : `Purged legacy Student IDs from ${res.studentsCleaned} student record(s), ${res.activitiesCleaned} activity sheet(s), and ${res.reportBatchesCleaned} saved report batch(es).`
+      );
+    } catch (err) {
+      alert("Could not purge legacy Student IDs: " + (err?.message || err));
+    } finally {
+      setPurgingIds(false);
+    }
+  };
 
   const pendingRequests = useMemo(
     () => accountRequests.filter((r) => (r.status || "pending") === "pending"),
@@ -942,7 +989,16 @@ export default function SuperAdminPanel({
           </a>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={purgingIds || workspaces.length === 0}
+            onClick={handlePurgeLegacyStudentIds}
+            title="Scan all schools and remove any legacy Student ID fields from Firestore"
+            className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900"
+          >
+            {purgingIds ? "Purging IDs..." : "🧹 Purge Legacy Student IDs"}
+          </button>
           {!allSectionsOpen && (
             <button
               type="button"

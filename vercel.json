@@ -23,6 +23,14 @@
     {
       "source": "/admin/:path*",
       "destination": "/index.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/privacy/:path*",
+      "destination": "/index.html"
     }
   ]
 }

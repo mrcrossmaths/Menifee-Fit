@@ -32,7 +32,7 @@ import {
   normalizeRecordsAccessCode,
 } from "./recordsUtils";
 
-const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v3";
+const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v4";
 const demoListeners = new Set();
 
 export function emailMapKey(email) {
@@ -72,7 +72,6 @@ function createInitialDemoState() {
       period: 1,
       firstName: "Maya",
       lastName: "Lin",
-      studentId: "104821",
       gender: "Female",
       gradeLevel: "7",
       group: "Group A",
@@ -87,7 +86,6 @@ function createInitialDemoState() {
       period: 1,
       firstName: "Liam",
       lastName: "Vance",
-      studentId: "104822",
       gender: "Male",
       gradeLevel: "7",
       group: "Group A",
@@ -102,7 +100,6 @@ function createInitialDemoState() {
       period: 1,
       firstName: "Sofia",
       lastName: "Ramirez",
-      studentId: "104823",
       gender: "Female",
       gradeLevel: "7",
       group: "Group B",
@@ -117,7 +114,6 @@ function createInitialDemoState() {
       period: 1,
       firstName: "Noah",
       lastName: "Patel",
-      studentId: "104824",
       gender: "Male",
       gradeLevel: "7",
       group: "Group B",
@@ -132,7 +128,6 @@ function createInitialDemoState() {
       period: 2,
       firstName: "Ava",
       lastName: "Brooks",
-      studentId: "105101",
       gender: "Female",
       gradeLevel: "8",
       group: "Group A",
@@ -147,7 +142,6 @@ function createInitialDemoState() {
       period: 2,
       firstName: "Ethan",
       lastName: "Morales",
-      studentId: "105102",
       gender: "Male",
       gradeLevel: "8",
       group: "Group A",
@@ -176,7 +170,6 @@ function createInitialDemoState() {
       results: {
         [stu1]: {
           studentDocId: stu1,
-          studentId: "104821",
           firstName: "Maya",
           lastName: "Lin",
           gender: "Female",
@@ -188,7 +181,6 @@ function createInitialDemoState() {
         },
         [stu2]: {
           studentDocId: stu2,
-          studentId: "104822",
           firstName: "Liam",
           lastName: "Vance",
           gender: "Male",
@@ -200,7 +192,6 @@ function createInitialDemoState() {
         },
         [stu3]: {
           studentDocId: stu3,
-          studentId: "104823",
           firstName: "Sofia",
           lastName: "Ramirez",
           gender: "Female",
@@ -212,7 +203,6 @@ function createInitialDemoState() {
         },
         [stu4]: {
           studentDocId: stu4,
-          studentId: "104824",
           firstName: "Noah",
           lastName: "Patel",
           gender: "Male",
@@ -242,7 +232,6 @@ function createInitialDemoState() {
       results: {
         [stu1]: {
           studentDocId: stu1,
-          studentId: "104821",
           firstName: "Maya",
           lastName: "Lin",
           gender: "Female",
@@ -254,7 +243,6 @@ function createInitialDemoState() {
         },
         [stu2]: {
           studentDocId: stu2,
-          studentId: "104822",
           firstName: "Liam",
           lastName: "Vance",
           gender: "Male",
@@ -266,7 +254,6 @@ function createInitialDemoState() {
         },
         [stu3]: {
           studentDocId: stu3,
-          studentId: "104823",
           firstName: "Sofia",
           lastName: "Ramirez",
           gender: "Female",
@@ -278,7 +265,6 @@ function createInitialDemoState() {
         },
         [stu4]: {
           studentDocId: stu4,
-          studentId: "104824",
           firstName: "Noah",
           lastName: "Patel",
           gender: "Male",
@@ -308,7 +294,6 @@ function createInitialDemoState() {
       results: {
         [stu1]: {
           studentDocId: stu1,
-          studentId: "104821",
           firstName: "Maya",
           lastName: "Lin",
           gender: "Female",
@@ -320,7 +305,6 @@ function createInitialDemoState() {
         },
         [stu2]: {
           studentDocId: stu2,
-          studentId: "104822",
           firstName: "Liam",
           lastName: "Vance",
           gender: "Male",
@@ -332,7 +316,6 @@ function createInitialDemoState() {
         },
         [stu3]: {
           studentDocId: stu3,
-          studentId: "104823",
           firstName: "Sofia",
           lastName: "Ramirez",
           gender: "Female",
@@ -344,7 +327,6 @@ function createInitialDemoState() {
         },
         [stu4]: {
           studentDocId: stu4,
-          studentId: "104824",
           firstName: "Noah",
           lastName: "Patel",
           gender: "Male",
@@ -550,6 +532,27 @@ export async function upsertUserRecord(user, demoMode = false) {
 
 // ---------- Workspace Operations ----------
 
+export async function syncWorkspaceJoinCodeIndex(
+  workspaceId,
+  rawCode,
+  demoMode = false
+) {
+  const cleanCode = String(rawCode || "").trim().toUpperCase();
+  if (!workspaceId || !cleanCode || demoMode) return;
+  try {
+    await setDoc(
+      doc(db, "workspaceJoinCodes", cleanCode),
+      {
+        workspaceId,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Best-effort index sync; ignore if offline or rules not yet deployed
+  }
+}
+
 export async function ensureTeacherWorkspace(user, demoMode = false) {
   if (demoMode) {
     return readDemoState().workspaces[0];
@@ -596,6 +599,10 @@ export async function ensureTeacherWorkspace(user, demoMode = false) {
     }
     if (Object.keys(updates).length > 0) {
       await updateDoc(doc(db, "workspaces", d.id), updates);
+    }
+    const resolvedJoinCode = updates.joinCode || data.joinCode;
+    if (resolvedJoinCode) {
+      syncWorkspaceJoinCodeIndex(d.id, resolvedJoinCode, false);
     }
     return { id: d.id, ...data, ...updates };
   }
@@ -648,32 +655,36 @@ export async function joinWorkspaceByCode(user, rawCode, demoMode = false) {
   const cleanCode = String(rawCode || "").trim().toUpperCase();
   if (!cleanCode) throw new Error("Enter a 6-character workspace join code.");
 
-  const snap = await getDocs(
-    query(collection(db, "workspaces"), where("joinCode", "==", cleanCode))
-  );
-  if (snap.empty) {
+  const codeSnap = await getDoc(doc(db, "workspaceJoinCodes", cleanCode));
+  if (!codeSnap.exists() || !codeSnap.data()?.workspaceId) {
     throw new Error(`No PE workspace found with code "${cleanCode}".`);
   }
-  const wsDoc = snap.docs[0];
-  const wsData = wsDoc.data() || {};
-  if (
-    Array.isArray(wsData.suspendedUids) &&
-    wsData.suspendedUids.includes(user.uid)
-  ) {
-    throw new Error(
-      "Your access to this school workspace has been suspended by the administrator."
-    );
-  }
+  const workspaceId = String(codeSnap.data().workspaceId).trim();
   const cleanEmail = String(user.email || "").trim().toLowerCase();
   const preferredName =
     user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "PE Teacher");
-  await updateDoc(doc(db, "workspaces", wsDoc.id), {
-    teacherUids: arrayUnion(user.uid),
-    ...(cleanEmail ? { [`teacherEmails.${user.uid}`]: cleanEmail } : {}),
-    [`teacherNames.${user.uid}`]: preferredName,
-    lastJoinedWithCode: cleanCode,
-  });
-  return { id: wsDoc.id, ...wsData };
+
+  try {
+    await updateDoc(doc(db, "workspaces", workspaceId), {
+      teacherUids: arrayUnion(user.uid),
+      ...(cleanEmail ? { [`teacherEmails.${user.uid}`]: cleanEmail } : {}),
+      [`teacherNames.${user.uid}`]: preferredName,
+      lastJoinedWithCode: cleanCode,
+    });
+  } catch (err) {
+    if (err?.code === "permission-denied") {
+      throw new Error(
+        "Could not join this school workspace. Either the join code has changed, you are already a member, or your access has been suspended."
+      );
+    }
+    throw err;
+  }
+
+  const wsSnap = await getDoc(doc(db, "workspaces", workspaceId));
+  if (!wsSnap.exists()) {
+    throw new Error(`No PE workspace found with code "${cleanCode}".`);
+  }
+  return { id: wsSnap.id, ...wsSnap.data() };
 }
 
 export function subscribeWorkspace(workspaceId, callback, demoMode = false) {
@@ -809,6 +820,8 @@ export async function adminCreateWorkspace(
     ...payload,
     createdAt: serverTimestamp(),
   });
+
+  await syncWorkspaceJoinCodeIndex(wsRef.id, payload.joinCode, false);
 
   const yearLabel = getSuggestedSchoolYearLabel();
   await addDoc(collection(db, "workspaces", wsRef.id, "schoolYears"), {
@@ -1368,7 +1381,6 @@ export async function addStudent(
     period: Number(studentData.period) || 1,
     firstName: String(studentData.firstName || "").trim(),
     lastName: String(studentData.lastName || "").trim(),
-    studentId: String(studentData.studentId || "").trim(),
     gender: String(studentData.gender || "").trim(),
     gradeLevel: String(studentData.gradeLevel || "").trim(),
     group: String(studentData.group || "").trim(),
@@ -1409,6 +1421,12 @@ export async function addStudent(
   return ref.id;
 }
 
+function buildStudentNameDedupeKey(firstName, lastName) {
+  const f = String(firstName || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const l = String(lastName || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return f || l ? `${l}|${f}` : "";
+}
+
 export async function bulkImportStudents(
   workspaceId,
   yearId,
@@ -1420,10 +1438,10 @@ export async function bulkImportStudents(
 ) {
   const ownerUid = String(teacherInfo?.uid || "").trim();
   const ownerName = String(teacherInfo?.name || "").trim();
-  const existingByStudentId = new Map();
+  const existingByName = new Map();
   existingPeriodStudents.forEach((s) => {
-    const sid = String(s.studentId || "").trim().toLowerCase();
-    if (sid) existingByStudentId.set(sid, s);
+    const key = buildStudentNameDedupeKey(s.firstName, s.lastName);
+    if (key) existingByName.set(key, s);
   });
 
   let addedCount = 0;
@@ -1434,8 +1452,8 @@ export async function bulkImportStudents(
     const list = [...(state.studentsByYear[yearId] || [])];
 
     parsedRows.forEach((row) => {
-      const sidKey = String(row.studentId || "").trim().toLowerCase();
-      const match = sidKey ? existingByStudentId.get(sidKey) : null;
+      const nameKey = buildStudentNameDedupeKey(row.firstName, row.lastName);
+      const match = nameKey ? existingByName.get(nameKey) : null;
       if (match) {
         const idx = list.findIndex((s) => s.id === match.id);
         if (idx >= 0) {
@@ -1459,7 +1477,6 @@ export async function bulkImportStudents(
           period: Number(periodNumber),
           firstName: row.firstName || "",
           lastName: row.lastName || "",
-          studentId: row.studentId || "",
           gender: row.gender || "",
           gradeLevel: row.gradeLevel || "",
           group: row.group || "",
@@ -1491,8 +1508,8 @@ export async function bulkImportStudents(
     const chunk = parsedRows.slice(i, i + 15);
     const batch = writeBatch(db);
     chunk.forEach((row) => {
-      const sidKey = String(row.studentId || "").trim().toLowerCase();
-      const match = sidKey ? existingByStudentId.get(sidKey) : null;
+      const nameKey = buildStudentNameDedupeKey(row.firstName, row.lastName);
+      const match = nameKey ? existingByName.get(nameKey) : null;
       if (match) {
         batch.update(doc(colRef, match.id), {
           firstName: row.firstName || match.firstName,
@@ -1504,6 +1521,7 @@ export async function bulkImportStudents(
             ? { teacherUid: ownerUid, teacherName: ownerName }
             : {}),
           active: true,
+          studentId: deleteField(),
         });
         updatedCount += 1;
       } else {
@@ -1512,7 +1530,6 @@ export async function bulkImportStudents(
           period: Number(periodNumber),
           firstName: row.firstName || "",
           lastName: row.lastName || "",
-          studentId: row.studentId || "",
           gender: row.gender || "",
           gradeLevel: row.gradeLevel || "",
           group: row.group || "",
@@ -1580,6 +1597,7 @@ export async function bulkShareStudents(
           sharedWithUids: shouldShare
             ? arrayUnion(targetTeacherUid)
             : arrayRemove(targetTeacherUid),
+          studentId: deleteField(),
         }
       );
     });
@@ -1594,10 +1612,17 @@ export async function updateStudent(
   patch,
   demoMode = false
 ) {
+  const safePatch = { ...patch };
+  delete safePatch.studentId;
   if (demoMode) {
     const state = readDemoState();
     state.studentsByYear[yearId] = (state.studentsByYear[yearId] || []).map(
-      (s) => (s.id === studentDocId ? { ...s, ...patch } : s)
+      (s) => {
+        if (s.id !== studentDocId) return s;
+        const next = { ...s, ...safePatch };
+        delete next.studentId;
+        return next;
+      }
     );
     writeDemoState(state);
     return;
@@ -1612,7 +1637,7 @@ export async function updateStudent(
       "students",
       studentDocId
     ),
-    patch
+    { ...safePatch, studentId: deleteField() }
   );
 }
 
@@ -1646,7 +1671,7 @@ export async function bulkUpdateStudentGroups(
           "students",
           id
         ),
-        { group }
+        { group, studentId: deleteField() }
       );
     });
     await batch.commit();
@@ -1772,6 +1797,7 @@ export async function bulkMoveStudentsToTeacher(
         teacherUid: targetTeacherUid,
         teacherName: targetTeacherName || "",
         sharedWithUids: arrayRemove(targetTeacherUid),
+        studentId: deleteField(),
       };
       if (cleanPeriod) {
         patch.period = cleanPeriod;
@@ -2389,4 +2415,196 @@ export async function adminRecordInviteEmailLog(
   await updateDoc(doc(db, "workspaces", workspaceId), {
     [`inviteEmailLogs.${key}`]: normalized,
   });
+}
+
+// ---------- Privacy Compliance: Purge Legacy Student IDs ----------
+
+function stripStudentIdFromBatchDoc(data) {
+  let changed = false;
+  const next = { ...data };
+  const cleanEntryList = (list) =>
+    list.map((rep) => {
+      if (!rep || typeof rep !== "object") return rep;
+      let repChanged = false;
+      const nextRep = { ...rep };
+      if (rep.student && "studentId" in rep.student) {
+        const nextStudent = { ...rep.student };
+        delete nextStudent.studentId;
+        nextRep.student = nextStudent;
+        repChanged = true;
+      }
+      if (Array.isArray(rep.rows)) {
+        const nextRows = rep.rows.map((row) => {
+          if (row && typeof row === "object" && "studentId" in row) {
+            const copy = { ...row };
+            delete copy.studentId;
+            repChanged = true;
+            return copy;
+          }
+          return row;
+        });
+        if (repChanged) nextRep.rows = nextRows;
+      }
+      if (repChanged) changed = true;
+      return repChanged ? nextRep : rep;
+    });
+
+  if (Array.isArray(data?.snapshots)) {
+    const cleanedSnapshots = cleanEntryList(data.snapshots);
+    if (changed) next.snapshots = cleanedSnapshots;
+  }
+  if (Array.isArray(data?.reports)) {
+    const prevChanged = changed;
+    changed = false;
+    const cleanedReports = cleanEntryList(data.reports);
+    if (changed) next.reports = cleanedReports;
+    changed = prevChanged || changed;
+  }
+  return { changed, next };
+}
+
+export async function adminPurgeLegacyStudentIds(
+  workspaceIds = [],
+  demoMode = false
+) {
+  const targetIds = Array.from(
+    new Set((workspaceIds || []).map((id) => String(id || "").trim()).filter(Boolean))
+  );
+  let studentsCleaned = 0;
+  let activitiesCleaned = 0;
+  let reportBatchesCleaned = 0;
+
+  if (demoMode) {
+    const state = readDemoState();
+    const wsIds =
+      targetIds.length > 0
+        ? targetIds
+        : (state.workspaces || []).map((w) => w.id);
+
+    wsIds.forEach((wsId) => {
+      const years = state.schoolYearsByWorkspace?.[wsId] || [];
+      years.forEach((yr) => {
+        const stuList = state.studentsByYear?.[yr.id] || [];
+        state.studentsByYear[yr.id] = stuList.map((s) => {
+          if (s && "studentId" in s) {
+            studentsCleaned += 1;
+            const copy = { ...s };
+            delete copy.studentId;
+            return copy;
+          }
+          return s;
+        });
+
+        const actList = state.activitiesByYear?.[yr.id] || [];
+        state.activitiesByYear[yr.id] = actList.map((act) => {
+          if (!act?.results || typeof act.results !== "object") return act;
+          let actChanged = false;
+          const cleanedResults = {};
+          Object.entries(act.results).forEach(([k, res]) => {
+            if (res && typeof res === "object" && "studentId" in res) {
+              const copy = { ...res };
+              delete copy.studentId;
+              cleanedResults[k] = copy;
+              actChanged = true;
+            } else {
+              cleanedResults[k] = res;
+            }
+          });
+          if (!actChanged) return act;
+          activitiesCleaned += 1;
+          return { ...act, results: cleanedResults };
+        });
+      });
+
+      const batches = state.reportBatchesByWorkspace?.[wsId] || [];
+      state.reportBatchesByWorkspace[wsId] = batches.map((b) => {
+        const { changed, next } = stripStudentIdFromBatchDoc(b);
+        if (changed) reportBatchesCleaned += 1;
+        return changed ? next : b;
+      });
+    });
+
+    writeDemoState(state);
+    return { studentsCleaned, activitiesCleaned, reportBatchesCleaned };
+  }
+
+  for (const wsId of targetIds) {
+    const yearsSnap = await getDocs(
+      collection(db, "workspaces", wsId, "schoolYears")
+    );
+    for (const yrDoc of yearsSnap.docs) {
+      const yearId = yrDoc.id;
+
+      // 1. Scrub legacy `studentId` from students collection
+      const studentsSnap = await getDocs(
+        collection(db, "workspaces", wsId, "schoolYears", yearId, "students")
+      );
+      const studentDocsToClean = studentsSnap.docs.filter((d) =>
+        Object.prototype.hasOwnProperty.call(d.data() || {}, "studentId")
+      );
+      for (let i = 0; i < studentDocsToClean.length; i += 400) {
+        const chunk = studentDocsToClean.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => {
+          batch.update(d.ref, { studentId: deleteField() });
+        });
+        await batch.commit();
+        studentsCleaned += chunk.length;
+      }
+
+      // 2. Scrub legacy `studentId` from activities results maps
+      const actsSnap = await getDocs(
+        collection(db, "workspaces", wsId, "schoolYears", yearId, "activities")
+      );
+      const actUpdates = [];
+      actsSnap.docs.forEach((d) => {
+        const data = d.data() || {};
+        if (!data.results || typeof data.results !== "object") return;
+        let actChanged = false;
+        const cleanedResults = {};
+        Object.entries(data.results).forEach(([k, res]) => {
+          if (res && typeof res === "object" && "studentId" in res) {
+            const copy = { ...res };
+            delete copy.studentId;
+            cleanedResults[k] = copy;
+            actChanged = true;
+          } else {
+            cleanedResults[k] = res;
+          }
+        });
+        if (actChanged) {
+          actUpdates.push({ ref: d.ref, results: cleanedResults });
+        }
+      });
+      for (let i = 0; i < actUpdates.length; i += 100) {
+        const chunk = actUpdates.slice(i, i + 100);
+        const batch = writeBatch(db);
+        chunk.forEach(({ ref, results }) => {
+          batch.update(ref, { results });
+        });
+        await batch.commit();
+        activitiesCleaned += chunk.length;
+      }
+    }
+
+    // 3. Scrub legacy `studentId` from saved reportBatches
+    const batchesSnap = await getDocs(
+      collection(db, "workspaces", wsId, "reportBatches")
+    );
+    for (const bDoc of batchesSnap.docs) {
+      const data = bDoc.data() || {};
+      const { changed, next } = stripStudentIdFromBatchDoc(data);
+      if (changed) {
+        const patch = {};
+        if (Array.isArray(next.snapshots)) patch.snapshots = next.snapshots;
+        if (Array.isArray(next.reports)) patch.reports = next.reports;
+        if (Object.keys(patch).length > 0) {
+          await updateDoc(bDoc.ref, patch);
+          reportBatchesCleaned += 1;
+        }
+      }
+    }
+  }
+
+  return { studentsCleaned, activitiesCleaned, reportBatchesCleaned };
 }

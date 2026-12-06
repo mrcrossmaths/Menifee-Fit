@@ -100,6 +100,7 @@ function writeStoredSessionCode(code) {
 export default function PublicRecordsPage({
   isSignedIn = false,
   onExitPublic,
+  onOpenPrivacy,
   demoMode = false,
 }) {
   const [unlockedCode, setUnlockedCode] = useState(() => readStoredSessionCode());
@@ -361,7 +362,19 @@ export default function PublicRecordsPage({
             )}
 
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600 leading-relaxed text-center">
-              <strong>Privacy Protected:</strong> All records are displayed anonymously—no student names are shown.
+              <strong>Privacy Protected:</strong> All records are displayed anonymously—no student names or IDs are shown.
+              {onOpenPrivacy && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacy}
+                    className="text-[#0f4c81] font-semibold hover:underline"
+                  >
+                    Privacy Policy
+                  </button>
+                </>
+              )}
             </div>
 
             <button
@@ -920,7 +933,19 @@ export default function PublicRecordsPage({
       </main>
 
       <footer className="py-4 px-4 text-center text-[11px] text-slate-500 border-t border-slate-200 bg-white">
-        Menifee-Fit PE &amp; FitnessGram • {activeSchool?.schoolName || "School"} Anonymous Records Board (No student names displayed)
+        Menifee-Fit PE &amp; FitnessGram • {activeSchool?.schoolName || "School"} Anonymous Records Board (No student names or IDs displayed)
+        {onOpenPrivacy && (
+          <>
+            {" • "}
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="text-[#0f4c81] font-semibold hover:underline"
+            >
+              Student Privacy Policy
+            </button>
+          </>
+        )}
       </footer>
     </div>
   );

@@ -72,9 +72,9 @@ const GUIDE_SECTIONS = [
         steps: [
           "In Aeries, go to Reports → Class List by Section, choose Text File (comma-delimited .txt or .csv), and run/download the report.",
           "In Menifee-Fit, open Rosters (Periods 1–6) and click Upload Class List from Aeries.",
-          "Drag and drop your downloaded Aeries file (or click Choose Aeries File, or paste the raw text). Menifee-Fit automatically detects Periods 1–6, splits 'Last, First' names (including compound/hyphenated names), and maps Student ID, Grade, and Gender.",
+          "Drag and drop your downloaded Aeries file (or click Choose Aeries File, or paste the raw text). Menifee-Fit automatically detects Periods 1–6, splits 'Last, First' names (including compound/hyphenated names), and maps Grade and Gender—while automatically discarding Student ID numbers for student privacy.",
           "Review the detected sections, uncheck any non-PE sections (or remap a section to a different target period), optionally expand a section to preview students, and click Import.",
-          "Tip: Re-importing an updated Aeries file later matches existing students by Student ID so updates apply cleanly without duplicating students. Dropping an Aeries file into the regular CSV box also auto-switches to the Aeries importer.",
+          "Tip: Re-importing an updated Aeries file later matches existing students by name so updates apply cleanly without duplicating students. Dropping an Aeries file into the regular CSV box also auto-switches to the Aeries importer.",
         ],
         screenshot: {
           src: "/guide/03-aeries-upload.png",
@@ -88,9 +88,9 @@ const GUIDE_SECTIONS = [
         title: "2. Single-Period CSV / Spreadsheet Paste & Manual Add",
         steps: [
           "Select Period 1–6, then click Upload CSV / Bulk Paste to drop a .csv/.tsv file or copy-paste rows directly from Excel or Google Sheets.",
-          "Click CSV Template at the top right to download a sample file with the standard columns (First Name, Last Name, Student ID, Gender, Grade Level, Group), or click Export CSV to download the active period's roster.",
+          "Click CSV Template at the top right to download a sample file with the standard columns (First Name, Last Name, Gender, Grade Level, Group), or click Export CSV to download the active period's roster.",
           "To add a single new student (such as a mid-year transfer), fill in the Add Student form and tap Add.",
-          "Click Edit on any student row to update their name, Student ID, gender, grade, group, or period inline.",
+          "Click Edit on any student row to update their name, gender, grade, group, or period inline.",
         ],
         screenshot: {
           src: "/guide/04-roster-management.png",
@@ -285,7 +285,7 @@ const GUIDE_SECTIONS = [
         title: "4. FitnessGram Matrix & Multi-Year Student History",
         steps: [
           "FitnessGram Matrix displays every student in a spreadsheet grid with columns for every exercise. Toggle between Latest Score and Personal Best, then click Export CSV for easy entry into Aeries or state FitnessGram reports.",
-          "Multi-Year History searches across all active and archived school years in your workspace—type any student's name or Student ID to view their complete longitudinal PE history.",
+          "Multi-Year History searches across all active and archived school years in your workspace—type any student's name to view their complete longitudinal PE history.",
         ],
       },
     ],

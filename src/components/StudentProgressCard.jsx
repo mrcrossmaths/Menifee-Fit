@@ -51,21 +51,13 @@ export default function StudentProgressCard({
       </div>
 
       {/* Student Metadata Banner */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs">
         <div className="col-span-2 sm:col-span-2">
           <div className="text-[10px] font-bold uppercase text-slate-400">
             Student Name
           </div>
           <div className="text-base font-extrabold text-slate-900">
             {student.firstName} {student.lastName}
-          </div>
-        </div>
-        <div>
-          <div className="text-[10px] font-bold uppercase text-slate-400">
-            Student ID
-          </div>
-          <div className="font-mono font-bold text-slate-800 mt-0.5">
-            {student.studentId || "—"}
           </div>
         </div>
         <div>

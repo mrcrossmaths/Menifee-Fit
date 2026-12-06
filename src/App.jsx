@@ -7,7 +7,11 @@ import {
   signOut,
   onAuthStateChanged,
 } from "firebase/auth";
-import { auth, isFirebaseConfigured } from "./lib/firebase";
+import {
+  auth,
+  clearOfflineFirestoreCache,
+  isFirebaseConfigured,
+} from "./lib/firebase";
 import {
   deletePublicRecordsByCode,
   ensureTeacherWorkspace,
@@ -46,6 +50,7 @@ import ReportsView from "./components/ReportsView";
 import SuperAdminPanel from "./components/SuperAdminPanel";
 import BatchReportViewer from "./components/BatchReportViewer";
 import PublicRecordsPage from "./components/PublicRecordsPage";
+import PrivacyPolicyPage from "./components/PrivacyPolicyPage";
 import HelpGuideModal from "./components/HelpGuideModal";
 
 const REDIRECT_PENDING_KEY = "menifee_google_redirect_pending_ts";
@@ -113,6 +118,16 @@ function parseAdminLoginRoute() {
   return params.has("admin");
 }
 
+function parsePrivacyRoute() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname || "/";
+  if (pathname === "/privacy" || pathname.startsWith("/privacy/")) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.has("privacy");
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
@@ -127,6 +142,7 @@ export default function App() {
   const [adminLoginView, setAdminLoginView] = useState(() =>
     parseAdminLoginRoute()
   );
+  const [privacyView, setPrivacyView] = useState(() => parsePrivacyRoute());
 
   // Auth & Account Request form state
   const [showRequestForm, setShowRequestForm] = useState(false);
@@ -375,11 +391,12 @@ export default function App() {
     );
   }, [workspace?.id, demoMode]);
 
-  // Keep publicRecordsTarget and adminLoginView in sync with browser back/forward navigation
+  // Keep publicRecordsTarget, adminLoginView, and privacyView in sync with browser back/forward navigation
   useEffect(() => {
     const onPopState = () => {
       setPublicRecordsTarget(parsePublicRecordsRoute());
       setAdminLoginView(parseAdminLoginRoute());
+      setPrivacyView(parsePrivacyRoute());
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -646,16 +663,32 @@ export default function App() {
     setWorkspace(null);
     setOwnWorkspaceId("");
     setActiveYearId("");
+    setStudents([]);
+    setActivities([]);
     setHelpOpen(false);
+    try {
+      sessionStorage.removeItem("menifee_public_records_code_v1");
+    } catch {
+      // ignore storage errors
+    }
     if (demoMode) {
       setDemoMode(false);
       return;
     }
-    if (wasSuperAdmin) {
-      window.history.replaceState({}, "", "/admin");
-      setAdminLoginView(true);
-    }
     if (auth) await signOut(auth);
+    // Wipe locally cached Firestore rosters so shared school PE iPads retain zero student data
+    await clearOfflineFirestoreCache();
+    window.location.replace(wasSuperAdmin ? "/admin" : "/");
+  };
+
+  const openPrivacyPage = () => {
+    window.history.pushState({}, "", "/privacy");
+    setPrivacyView(true);
+  };
+
+  const exitPrivacyPage = () => {
+    window.history.pushState({}, "", "/");
+    setPrivacyView(false);
   };
 
   const openAdminLoginScreen = () => {
@@ -1049,12 +1082,23 @@ export default function App() {
     }
   };
 
+  // Public Student Data & Privacy Policy Page (/privacy)
+  if (privacyView) {
+    return (
+      <PrivacyPolicyPage
+        isSignedIn={Boolean(user || demoMode)}
+        onExitPrivacy={exitPrivacyPage}
+      />
+    );
+  }
+
   // Public Student Records Page (requires School Access Code; zero student names)
   if (publicRecordsTarget) {
     return (
       <PublicRecordsPage
         isSignedIn={Boolean(user || demoMode)}
         onExitPublic={exitPublicRecordsPage}
+        onOpenPrivacy={openPrivacyPage}
         demoMode={demoMode || !isFirebaseConfigured}
       />
     );
@@ -1162,13 +1206,22 @@ export default function App() {
                 >
                   ← Teacher Sign-In
                 </button>
-                <button
-                  type="button"
-                  onClick={openPublicRecordsPage}
-                  className="text-amber-800 hover:underline font-semibold"
-                >
-                  🏆 Student Records
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={openPrivacyPage}
+                    className="text-slate-500 hover:text-slate-900 hover:underline font-semibold"
+                  >
+                    Privacy Policy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openPublicRecordsPage}
+                    className="text-amber-800 hover:underline font-semibold"
+                  >
+                    🏆 Student Records
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1420,17 +1473,27 @@ export default function App() {
                 <span>Student PE Records (Enter School Access Code)</span>
               </button>
 
-              {isFirebaseConfigured && (
-                <div className="text-center">
-                  <button
-                    type="button"
-                    onClick={openAdminLoginScreen}
-                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 hover:underline"
-                  >
-                    Super Admin Login →
-                  </button>
-                </div>
-              )}
+              <div className="flex items-center justify-center gap-4 text-[11px]">
+                <button
+                  type="button"
+                  onClick={openPrivacyPage}
+                  className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
+                >
+                  Student Data &amp; Privacy Policy
+                </button>
+                {isFirebaseConfigured && (
+                  <>
+                    <span className="text-slate-300">•</span>
+                    <button
+                      type="button"
+                      onClick={openAdminLoginScreen}
+                      className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
+                    >
+                      Super Admin Login →
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -2014,6 +2077,18 @@ export default function App() {
           />
         )}
       </main>
+
+      <footer className="no-print py-4 px-4 text-center text-[11px] text-slate-500 border-t border-slate-200 bg-white mt-auto">
+        <span>Menifee-Fit PE &amp; FitnessGram • Zero Student IDs • Local cache cleared on Sign Out</span>
+        {" • "}
+        <button
+          type="button"
+          onClick={openPrivacyPage}
+          className="text-[#0f4c81] font-semibold hover:underline"
+        >
+          Student Data &amp; Privacy Policy
+        </button>
+      </footer>
 
       {/* Workspace Branding, Logo & Settings Modal */}
       {settingsOpen && (

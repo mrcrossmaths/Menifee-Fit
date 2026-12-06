@@ -197,8 +197,8 @@ export default function ReportsView({
         }
         if (!q) return true;
         const hay = `${s.firstName || ""} ${s.lastName || ""} ${
-          s.studentId || ""
-        } ${s.gradeLevel || ""} ${s.group || ""}`.toLowerCase();
+          s.gradeLevel || ""
+        } ${s.group || ""}`.toLowerCase();
         return hay.includes(q);
       })
       .sort((a, b) => {
@@ -309,8 +309,8 @@ export default function ReportsView({
         }
         if (q) {
           const hay = `${s.firstName || ""} ${s.lastName || ""} ${
-            s.studentId || ""
-          } ${s.gradeLevel || ""}`.toLowerCase();
+            s.gradeLevel || ""
+          }`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return scoreByStudentId.has(s.id);
@@ -323,7 +323,6 @@ export default function ReportsView({
           id: s.id,
           firstName: s.firstName || "",
           lastName: s.lastName || "",
-          studentId: s.studentId || "",
           gender: normGen,
           gradeLevel: gradeStr,
           period: s.period,
@@ -538,7 +537,7 @@ export default function ReportsView({
         Object.values(act.results || {}).forEach((res) => {
           if (!res) return;
           const fullName = `${res.firstName || ""} ${res.lastName || ""}`.trim();
-          const hay = `${fullName} ${res.studentId || ""} ${
+          const hay = `${fullName} ${
             act.exerciseName || ""
           } ${year.label || ""}`.toLowerCase();
           if (q && !hay.includes(q)) return;
@@ -550,7 +549,6 @@ export default function ReportsView({
             activityTitle: act.title || "",
             activityType: act.activityType,
             unit: act.unit || "",
-            studentId: res.studentId || "",
             firstName: res.firstName || "",
             lastName: res.lastName || "",
             gender: res.gender || "",
@@ -720,7 +718,6 @@ export default function ReportsView({
       [],
       [
         "Rank",
-        "Student ID",
         "Last Name",
         "First Name",
         "Gender",
@@ -731,7 +728,6 @@ export default function ReportsView({
       ],
       ...classSummary.rows.map((r, idx) => [
         r.value !== null ? idx + 1 : "",
-        r.studentId,
         r.lastName,
         r.firstName,
         r.gender,
@@ -751,7 +747,6 @@ export default function ReportsView({
     const headers = [
       "School Year",
       "Period",
-      "Student ID",
       "Last Name",
       "First Name",
       "Gender",
@@ -769,7 +764,6 @@ export default function ReportsView({
       return [
         activeYear.label,
         stu.period,
-        stu.studentId || "",
         stu.lastName || "",
         stu.firstName || "",
         stu.gender || "",
@@ -1028,7 +1022,7 @@ export default function ReportsView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search student or ID..."
+                placeholder="Search student name..."
                 className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
               />
             </div>
@@ -1228,7 +1222,6 @@ export default function ReportsView({
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
                       <th className="py-2.5 px-3">Rank</th>
                       <th className="py-2.5 px-3">Student</th>
-                      <th className="py-2.5 px-3">Student ID</th>
                       <th className="py-2.5 px-3">Gender</th>
                       <th className="py-2.5 px-3">Grade</th>
                       <th className="py-2.5 px-3">Date</th>
@@ -1258,9 +1251,6 @@ export default function ReportsView({
                           </td>
                           <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900">
                             {r.lastName}, {r.firstName}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-slate-500">
-                            {r.studentId || "—"}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
                             {r.gender || "—"}
@@ -1489,7 +1479,7 @@ export default function ReportsView({
                             </div>
                             <div className="text-[10px] text-slate-500 truncate">
                               P{stu.period}
-                              {stu.studentId ? ` • #${stu.studentId}` : ""}
+                              {stu.gradeLevel ? ` • Gr ${stu.gradeLevel}` : ""}
                               {stu.group ? ` • ${stu.group}` : ""}
                             </div>
                           </div>
@@ -1708,7 +1698,6 @@ export default function ReportsView({
                     [
                       "Overall Rank",
                       "Grade/Gender Rank",
-                      "Student ID",
                       "Last Name",
                       "First Name",
                       "Gender",
@@ -1721,7 +1710,6 @@ export default function ReportsView({
                     ...schoolRankingData.rows.map((r) => [
                       r.overallRank,
                       r.groupRank,
-                      r.studentId,
                       r.lastName,
                       r.firstName,
                       r.gender,
@@ -1811,7 +1799,6 @@ export default function ReportsView({
                       <th className="py-2.5 px-3">Overall</th>
                       <th className="py-2.5 px-3">Gr/Gen Rank</th>
                       <th className="py-2.5 px-3">Student</th>
-                      <th className="py-2.5 px-3">ID</th>
                       <th className="py-2.5 px-3">Grade</th>
                       <th className="py-2.5 px-3">Gender</th>
                       <th className="py-2.5 px-3">Teacher / Per</th>
@@ -1842,9 +1829,6 @@ export default function ReportsView({
                         </td>
                         <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900 whitespace-nowrap">
                           {r.lastName}, {r.firstName}
-                        </td>
-                        <td className="py-2 px-3 font-mono text-slate-500">
-                          {r.studentId || "—"}
                         </td>
                         <td className="py-2 px-3 font-semibold text-slate-700">
                           {r.gradeLevel}
@@ -1920,7 +1904,6 @@ export default function ReportsView({
                         <th className="py-2.5 px-3">Per</th>
                       )}
                       <th className="py-2.5 px-3">Student</th>
-                      <th className="py-2.5 px-3">ID</th>
                       <th className="py-2.5 px-3">Gen</th>
                       <th className="py-2.5 px-3">Gr</th>
                       {exercises.map((ex) => (
@@ -1945,9 +1928,6 @@ export default function ReportsView({
                           )}
                           <td className="py-2 px-3 font-bold text-[17px] print:text-xs text-slate-900 whitespace-nowrap">
                             {stu.lastName}, {stu.firstName}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-slate-500">
-                            {stu.studentId || "—"}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
                             {stu.gender ? stu.gender.charAt(0) : "—"}
@@ -1996,14 +1976,14 @@ export default function ReportsView({
                 {schoolYears.length} year{schoolYears.length === 1 ? "" : "s"})
               </h3>
               <p className="text-xs text-slate-500">
-                Search by Student ID, Student Name, Exercise, or School Year to track multi-year growth.
+                Search by Student Name, Exercise, or School Year to track multi-year growth.
               </p>
             </div>
             <input
               type="text"
               value={historySearch}
               onChange={(e) => setHistorySearch(e.target.value)}
-              placeholder="Search Student ID or Name..."
+              placeholder="Search Student Name or Exercise..."
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-64"
             />
           </div>
@@ -2025,7 +2005,6 @@ export default function ReportsView({
                     <th className="py-2.5 px-3">Date</th>
                     <th className="py-2.5 px-3">Period</th>
                     <th className="py-2.5 px-3">Student</th>
-                    <th className="py-2.5 px-3">Student ID</th>
                     <th className="py-2.5 px-3">Grade</th>
                     <th className="py-2.5 px-3">Exercise</th>
                     <th className="py-2.5 px-3">Score</th>
@@ -2043,9 +2022,6 @@ export default function ReportsView({
                       </td>
                       <td className="py-2 px-3 font-semibold text-[17px] print:text-xs text-slate-900">
                         {row.lastName}, {row.firstName}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-slate-500">
-                        {row.studentId || "—"}
                       </td>
                       <td className="py-2 px-3 text-slate-600">
                         {row.gradeLevel || "—"}

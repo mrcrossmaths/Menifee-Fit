@@ -1,8 +1,79 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Menifee-Fit — K-12 PE Privacy Compliant)
+// ===============================================================
+//
+// Collection: /users/{uid}
+//   Fields: uid (string == uid), email (string <=160), displayName (string <=120),
+//           disabled (bool, admin-controlled), isSuperAdmin (bool, false for non-admins),
+//           lastLoginAt (timestamp), createdAt (timestamp/number, immutable)
+//
+// Collection: /workspaces/{workspaceId}
+//   Fields: name (string 1..160), schoolName (string <=160), ownerUid (string, admin-only),
+//           teacherUids (list, admin-only or self-join), suspendedUids (list, admin-only),
+//           teacherEmails (map), teacherNames (map), pendingTeacherEmails (list, admin-only or self-consume),
+//           pendingTeacherNames (map), joinCode (string 4..32), lastJoinedWithCode (string),
+//           publicRecordsEnabled (bool), publicRecordsCode (string <=40),
+//           publicRecordsHiddenTeacherUids (list <=100), themeColor (string <=32),
+//           logoDataUrl (string <=250000), exercises (list <=100),
+//           inviteEmailLogs (map, admin-only), createdAt (timestamp, immutable)
+//
+//   Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}
+//     Fields: label, name, archived, periods, createdAt
+//
+//     Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}/students/{studentId}
+//       ZERO STUDENT IDs: `studentId` field is strictly forbidden on create & update.
+//       Fields: period (number 0..20), firstName (string <=100), lastName (string <=100),
+//               gender (string <=40), gradeLevel (string <=40), group (string <=80),
+//               teacherUid (string <=128), teacherName (string <=120),
+//               sharedWithUids (list <=50), active (bool), createdAt (timestamp)
+//
+//     Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}/activities/{activityId}
+//       Fields: title, date, period, exerciseId, exerciseName, unit, activityType,
+//               selectionMode, selectedGroups, studentIds (internal doc IDs), teacherUid,
+//               teacherName, status, results, createdAt, updatedAt
+//
+//   Subcollection: /workspaces/{workspaceId}/reportBatches/{batchId}
+//     Fields: teacher/school report batch snapshots (no studentId)
+//
+// Collection: /workspaceJoinCodes/{code}
+//   Zero PII lookup index mapping uppercase join code -> workspaceId.
+//   Fields: workspaceId (string 1..128), updatedAt (timestamp)
+//
+// Collection: /publicRecords/{code}
+//   Access-code-gated, 100% anonymous school records board (zero student names/IDs/PII).
+//   Fields: workspaceId (string 1..128), accessCode (string == code, 1..40),
+//           schoolName (string <=160), subtitle (string <=160), themeColor (string <=32),
+//           logoDataUrl (string <=250000), schoolYearLabel (string <=64),
+//           teachers (list <=100), periods (list <=20), genders (list <=20),
+//           exercises (list <=100), updatedAt (timestamp)
+//
+// Collection: /accountRequests/{requestId}
+//   Unauthenticated teacher account request submissions (admin-reviewed).
+//   Fields: fullName (string 1..120), schoolName (string 1..160), email (string 4..160),
+//           status ('pending' on create), createdAt (timestamp)
+//
+// Collection: /feedback/{feedbackId}
+//   Authenticated in-app feedback / bug reports (admin-reviewed).
+//   Fields: appName, category, message, status ('open'), userId (== auth.uid), createdAt,
+//           optional: subject, contactEmail, userName, userRole, workspaceId, schoolName,
+//           currentTab, userAgent
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function hasAuthEmail() {
@@ -16,7 +87,10 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return hasAuthEmail() && authEmailLower() == 'ddprophoto@gmail.com';
+      return hasAuthEmail() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true &&
+        authEmailLower() == 'ddprophoto@gmail.com';
     }
 
     function isNotDisabledUser() {
@@ -33,6 +107,7 @@ service cloud.firestore {
     function isWorkspaceMemberData(wsData) {
       return wsData != null &&
         'teacherUids' in wsData &&
+        wsData.teacherUids is list &&
         request.auth.uid in wsData.teacherUids &&
         isNotSuspended(wsData);
     }
@@ -40,9 +115,22 @@ service cloud.firestore {
     function isWorkspaceTeacher(workspaceId) {
       return isSuperAdmin() || (
         isSignedIn() &&
+        isNotDisabledUser() &&
+        workspaceId is string &&
+        workspaceId.size() > 0 &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
         isWorkspaceMemberData(get(/databases/$(database)/documents/workspaces/$(workspaceId)).data)
       );
     }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Workspace Join & Teacher Update Validators
+    // ===============================================================
 
     function isAddingSelfOnlyToWorkspace() {
       let existingUids = resource.data.get('teacherUids', []);
@@ -131,9 +219,195 @@ service cloud.firestore {
         (isPendingEmailInviteJoin() || isJoinCodeTeacherJoin());
     }
 
-    function isOptionalString(data, field, maxLen) {
-      return !(field in data) ||
-        (data[field] is string && data[field].size() <= maxLen);
+    // Active teachers may only update school branding/config & their own profile entries.
+    // Permission fields (ownerUid, teacherUids, suspendedUids, pendingTeacherEmails,
+    // pendingTeacherNames, inviteEmailLogs, createdAt) remain strictly Super Admin only.
+    function isValidTeacherWorkspaceUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let existingEmails = resource.data.get('teacherEmails', {});
+      let existingNames = resource.data.get('teacherNames', {});
+      return affected.hasOnly([
+          'name',
+          'schoolName',
+          'themeColor',
+          'logoDataUrl',
+          'exercises',
+          'joinCode',
+          'teacherEmails',
+          'teacherNames',
+          'publicRecordsEnabled',
+          'publicRecordsCode',
+          'publicRecordsHiddenTeacherUids'
+        ]) &&
+        (!('name' in affected) || (
+          request.resource.data.name is string &&
+          request.resource.data.name.size() > 0 &&
+          request.resource.data.name.size() <= 160
+        )) &&
+        (!('schoolName' in affected) || (
+          request.resource.data.schoolName is string &&
+          request.resource.data.schoolName.size() <= 160
+        )) &&
+        (!('themeColor' in affected) || (
+          request.resource.data.themeColor is string &&
+          request.resource.data.themeColor.size() <= 32
+        )) &&
+        (!('logoDataUrl' in affected) || (
+          request.resource.data.logoDataUrl is string &&
+          request.resource.data.logoDataUrl.size() <= 250000
+        )) &&
+        (!('exercises' in affected) || (
+          request.resource.data.exercises is list &&
+          request.resource.data.exercises.size() <= 100
+        )) &&
+        (!('joinCode' in affected) || (
+          request.resource.data.joinCode is string &&
+          request.resource.data.joinCode.size() >= 4 &&
+          request.resource.data.joinCode.size() <= 32
+        )) &&
+        (!('publicRecordsEnabled' in affected) ||
+          request.resource.data.publicRecordsEnabled is bool) &&
+        (!('publicRecordsCode' in affected) || (
+          request.resource.data.publicRecordsCode is string &&
+          request.resource.data.publicRecordsCode.size() <= 40
+        )) &&
+        (!('publicRecordsHiddenTeacherUids' in affected) || (
+          request.resource.data.publicRecordsHiddenTeacherUids is list &&
+          request.resource.data.publicRecordsHiddenTeacherUids.size() <= 100
+        )) &&
+        (!('teacherEmails' in affected) || (
+          request.resource.data.teacherEmails is map &&
+          existingEmails is map &&
+          request.auth.uid in request.resource.data.teacherEmails &&
+          request.resource.data.teacherEmails.diff(existingEmails).affectedKeys().hasOnly([request.auth.uid]) &&
+          (!hasAuthEmail() || request.resource.data.teacherEmails[request.auth.uid] == authEmailLower())
+        )) &&
+        (!('teacherNames' in affected) || (
+          request.resource.data.teacherNames is map &&
+          existingNames is map &&
+          request.auth.uid in request.resource.data.teacherNames &&
+          request.resource.data.teacherNames.diff(existingNames).affectedKeys().hasOnly([request.auth.uid]) &&
+          request.resource.data.teacherNames[request.auth.uid] is string &&
+          request.resource.data.teacherNames[request.auth.uid].size() <= 120
+        ));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidWorkspaceJoinCode(data) {
+      return data.keys().hasAll(['workspaceId', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'updatedAt']) &&
+        data.workspaceId is string &&
+        data.workspaceId.size() > 0 &&
+        data.workspaceId.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function matchesWorkspaceJoinCode(workspaceId, code) {
+      let wsData = get(/databases/$(database)/documents/workspaces/$(workspaceId)).data;
+      return 'joinCode' in wsData &&
+        wsData.joinCode is string &&
+        wsData.joinCode.trim().upper() == code;
+    }
+
+    function isValidPublicRecord(data, code) {
+      return data.keys().hasAll([
+          'workspaceId',
+          'accessCode',
+          'schoolName',
+          'teachers',
+          'periods',
+          'genders',
+          'exercises',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId',
+          'accessCode',
+          'schoolName',
+          'subtitle',
+          'themeColor',
+          'logoDataUrl',
+          'schoolYearLabel',
+          'teachers',
+          'periods',
+          'genders',
+          'exercises',
+          'updatedAt'
+        ]) &&
+        data.workspaceId is string &&
+        data.workspaceId.size() > 0 &&
+        data.workspaceId.size() <= 128 &&
+        data.accessCode is string &&
+        data.accessCode == code &&
+        data.accessCode.size() > 0 &&
+        data.accessCode.size() <= 40 &&
+        data.schoolName is string &&
+        data.schoolName.size() <= 160 &&
+        isOptionalString(data, 'subtitle', 160) &&
+        isOptionalString(data, 'themeColor', 32) &&
+        isOptionalString(data, 'logoDataUrl', 250000) &&
+        isOptionalString(data, 'schoolYearLabel', 64) &&
+        data.teachers is list &&
+        data.teachers.size() <= 100 &&
+        data.periods is list &&
+        data.periods.size() <= 20 &&
+        data.genders is list &&
+        data.genders.size() <= 20 &&
+        data.exercises is list &&
+        data.exercises.size() <= 100 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentWrite(data) {
+      return !('studentId' in data) &&
+        isOptionalString(data, 'firstName', 100) &&
+        isOptionalString(data, 'lastName', 100) &&
+        isOptionalString(data, 'gender', 40) &&
+        isOptionalString(data, 'gradeLevel', 40) &&
+        isOptionalString(data, 'group', 80) &&
+        isOptionalString(data, 'teacherUid', 128) &&
+        isOptionalString(data, 'teacherName', 120) &&
+        (!('period' in data) || ((data.period is int || data.period is float) && data.period >= 0 && data.period <= 20)) &&
+        (!('active' in data) || data.active is bool) &&
+        (!('sharedWithUids' in data) || (data.sharedWithUids is list && data.sharedWithUids.size() <= 50));
+    }
+
+    function isValidSelfUserRecord(data, uid) {
+      return data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'disabled',
+          'isSuperAdmin',
+          'lastLoginAt',
+          'createdAt'
+        ]) &&
+        data.get('uid', uid) == uid &&
+        data.get('isSuperAdmin', false) == false &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'displayName', 120) &&
+        (!('disabled' in data) || data.disabled is bool) &&
+        (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt is int || data.createdAt is float);
+    }
+
+    function isValidAccountRequestCreate(data) {
+      return data.keys().hasAll(['fullName', 'schoolName', 'email', 'status']) &&
+        data.keys().hasOnly(['fullName', 'schoolName', 'email', 'status', 'createdAt']) &&
+        data.status == 'pending' &&
+        data.fullName is string &&
+        data.fullName.size() > 0 &&
+        data.fullName.size() <= 120 &&
+        data.schoolName is string &&
+        data.schoolName.size() > 0 &&
+        data.schoolName.size() <= 160 &&
+        data.email is string &&
+        data.email.size() > 3 &&
+        data.email.size() <= 160 &&
+        (!('createdAt' in data) || data.createdAt is timestamp);
     }
 
     function isValidFeedbackCreate(data) {
@@ -184,43 +458,47 @@ service cloud.firestore {
         isOptionalString(data, 'userAgent', 500);
     }
 
-    // Public anonymized school records board keyed by School Access Code
-    // Students must enter their school's access code (no public listing of other schools)
-    // Contains NO student names, IDs, or PII
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Zero-PII school join code lookup index: { workspaceId, updatedAt }
+    // Allows signed-in non-disabled teachers to resolve a join code by exact doc get only.
+    match /workspaceJoinCodes/{code} {
+      allow get: if isSignedIn() && isNotDisabledUser();
+      allow list: if false;
+      allow create: if isValidWorkspaceJoinCode(request.resource.data) &&
+        isWorkspaceTeacher(request.resource.data.workspaceId) &&
+        (isSuperAdmin() || matchesWorkspaceJoinCode(request.resource.data.workspaceId, code));
+      allow update: if isValidWorkspaceJoinCode(request.resource.data) &&
+        isWorkspaceTeacher(resource.data.workspaceId) &&
+        isWorkspaceTeacher(request.resource.data.workspaceId) &&
+        (isSuperAdmin() || matchesWorkspaceJoinCode(request.resource.data.workspaceId, code));
+      allow delete: if isWorkspaceTeacher(resource.data.workspaceId);
+    }
+
+    // Public anonymized school records board keyed by School Access Code.
+    // Students must enter their school's access code (no public listing of other schools).
+    // Strict schema enforces zero student names, IDs, or PII.
     match /publicRecords/{code} {
       allow get: if true;
       allow list: if isSuperAdmin();
-      allow create: if isWorkspaceTeacher(request.resource.data.workspaceId);
-      allow update: if isWorkspaceTeacher(resource.data.workspaceId) &&
+      allow create: if isValidPublicRecord(request.resource.data, code) &&
+        isWorkspaceTeacher(request.resource.data.workspaceId);
+      allow update: if isValidPublicRecord(request.resource.data, code) &&
+        isWorkspaceTeacher(resource.data.workspaceId) &&
         isWorkspaceTeacher(request.resource.data.workspaceId);
       allow delete: if isWorkspaceTeacher(resource.data.workspaceId);
     }
 
     // Teacher account requests submitted from the Sign-In screen (Admin-approved)
     match /accountRequests/{requestId} {
-      allow create: if
-        request.resource.data.keys().hasAll(['fullName', 'schoolName', 'email', 'status']) &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.fullName is string &&
-        request.resource.data.fullName.size() > 0 &&
-        request.resource.data.fullName.size() <= 120 &&
-        request.resource.data.schoolName is string &&
-        request.resource.data.schoolName.size() > 0 &&
-        request.resource.data.schoolName.size() <= 160 &&
-        request.resource.data.email is string &&
-        request.resource.data.email.size() > 3 &&
-        request.resource.data.email.size() <= 160;
+      allow create: if isValidAccountRequestCreate(request.resource.data);
       allow read, update, delete: if isSuperAdmin();
     }
 
     // In-app user feedback, bug reports, questions, and feature suggestions
     // (Submitted from Help & Features Guide; reviewed by Super Admin in Feedback Inbox)
-    // Assumed Data Model:
-    //   Required: appName (string 1..80), category (enum), message (string 1..4000),
-    //             status ('open' on create), userId (string == auth.uid), createdAt (string 1..64)
-    //   Optional: subject (string <=200), contactEmail (string <=160), userName (string <=120),
-    //             userRole (string <=40), workspaceId (string <=120), schoolName (string <=160),
-    //             currentTab (string <=80), userAgent (string <=500)
     match /feedback/{feedbackId} {
       allow create: if isSignedIn() &&
         isNotDisabledUser() &&
@@ -230,19 +508,16 @@ service cloud.firestore {
 
     // Global user directory so Super Admin can view, assign, or disable users
     match /users/{uid} {
-      allow read: if isSuperAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow read: if isSuperAdmin() || isOwner(uid);
       allow create: if isSuperAdmin() || (
-        isSignedIn() &&
-        request.auth.uid == uid &&
-        request.resource.data.get('uid', uid) == uid &&
-        request.resource.data.get('disabled', false) == false &&
-        request.resource.data.get('isSuperAdmin', false) == false
+        isOwner(uid) &&
+        isValidSelfUserRecord(request.resource.data, uid) &&
+        request.resource.data.get('disabled', false) == false
       );
       allow update: if isSuperAdmin() || (
-        isSignedIn() &&
-        request.auth.uid == uid &&
-        request.resource.data.get('uid', uid) == uid &&
-        request.resource.data.get('isSuperAdmin', false) == false &&
+        isOwner(uid) &&
+        isValidSelfUserRecord(request.resource.data, uid) &&
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt) &&
         (
           (resource.data.get('disabled', false) == true && request.resource.data.get('disabled', false) == true) ||
           (resource.data.get('disabled', false) != true && request.resource.data.get('disabled', false) == false)
@@ -251,14 +526,30 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // Invite-only School Accounts: ONLY Super Admin can create or delete schools
+    // Invite-only School Accounts: ONLY Super Admin can create or delete schools.
+    // Read is strictly scoped to Super Admin, assigned teachers (teacherUids),
+    // or pre-invited teachers (pendingTeacherEmails) to prevent cross-school PII exposure.
+    // Note: isSuspended is intentionally NOT checked on workspace read so suspended teachers
+    // receive the workspace doc to display the clear suspension message while remaining 100%
+    // blocked from subcollections and updates.
     match /workspaces/{workspaceId} {
-      allow read: if isSuperAdmin() || isSignedIn();
+      allow read: if isSuperAdmin() || (
+        isSignedIn() &&
+        isNotDisabledUser() && (
+          request.auth.uid in resource.data.teacherUids ||
+          (hasAuthEmail() && authEmailLower() in resource.data.pendingTeacherEmails)
+        )
+      );
 
       allow create: if isSuperAdmin();
 
       allow update: if isSuperAdmin() ||
-        (isSignedIn() && isWorkspaceMemberData(resource.data)) ||
+        (
+          isSignedIn() &&
+          isNotDisabledUser() &&
+          isWorkspaceMemberData(resource.data) &&
+          isValidTeacherWorkspaceUpdate()
+        ) ||
         isInvitedTeacherJoining();
 
       allow delete: if isSuperAdmin();
@@ -266,8 +557,31 @@ service cloud.firestore {
       match /schoolYears/{yearId} {
         allow read, write: if isWorkspaceTeacher(workspaceId);
 
+        // FERPA / AB 1584 / SOPIPA Zero Student IDs enforcement:
+        // `studentId` is strictly forbidden on create and update.
+        // Removing legacy `studentId` via deleteField() satisfies !('studentId' in request.resource.data).
         match /students/{studentId} {
-          allow read, write: if isWorkspaceTeacher(workspaceId);
+          allow read: if isWorkspaceTeacher(workspaceId);
+          allow create: if isWorkspaceTeacher(workspaceId) &&
+            !('studentId' in request.resource.data) &&
+            isValidStudentWrite(request.resource.data) &&
+            request.resource.data.keys().hasOnly([
+              'period',
+              'firstName',
+              'lastName',
+              'gender',
+              'gradeLevel',
+              'group',
+              'teacherUid',
+              'teacherName',
+              'sharedWithUids',
+              'active',
+              'createdAt'
+            ]);
+          allow update: if isWorkspaceTeacher(workspaceId) &&
+            !('studentId' in request.resource.data) &&
+            (isSuperAdmin() || isValidStudentWrite(request.resource.data));
+          allow delete: if isWorkspaceTeacher(workspaceId);
         }
 
         match /activities/{activityId} {
@@ -278,6 +592,11 @@ service cloud.firestore {
       match /reportBatches/{batchId} {
         allow read, write: if isWorkspaceTeacher(workspaceId);
       }
+    }
+
+    // Default deny for any unmatched path
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

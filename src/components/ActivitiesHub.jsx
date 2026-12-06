@@ -697,7 +697,7 @@ export default function ActivitiesHub({
                               }`}
                             >
                               {stu.group || "Unassigned"}
-                              {stu.studentId ? ` • #${stu.studentId}` : ""}
+                              {stu.gradeLevel ? ` • Gr ${stu.gradeLevel}` : ""}
                             </div>
                           </button>
                         );
