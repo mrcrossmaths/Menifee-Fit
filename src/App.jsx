@@ -9,6 +9,7 @@ import {
 } from "firebase/auth";
 import {
   auth,
+  checkPendingCloudSync,
   clearOfflineFirestoreCache,
   isFirebaseConfigured,
 } from "./lib/firebase";
@@ -187,6 +188,8 @@ export default function App() {
   const [selectedPeriod, setSelectedPeriod] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [signOutSyncWarning, setSignOutSyncWarning] = useState(null);
+  const [checkingSignOutSync, setCheckingSignOutSync] = useState(false);
   const [settingsNameDraft, setSettingsNameDraft] = useState("");
   const [settingsSchoolDraft, setSettingsSchoolDraft] = useState("");
   const [settingsTeacherNameDraft, setSettingsTeacherNameDraft] = useState("");
@@ -654,8 +657,9 @@ export default function App() {
     }
   };
 
-  const handleSignOut = async () => {
+  const executeSignOut = async () => {
     const wasSuperAdmin = isSuperAdmin && !demoMode;
+    setSignOutSyncWarning(null);
     setAccountBlockedError("");
     setGateReqSubmitted(false);
     setGateError("");
@@ -679,6 +683,24 @@ export default function App() {
     // Wipe locally cached Firestore rosters so shared school PE iPads retain zero student data
     await clearOfflineFirestoreCache();
     window.location.replace(wasSuperAdmin ? "/admin" : "/");
+  };
+
+  const handleSignOut = async () => {
+    if (demoMode || !workspace) {
+      await executeSignOut();
+      return;
+    }
+    setCheckingSignOutSync(true);
+    try {
+      const syncRes = await checkPendingCloudSync(3000);
+      if (!syncRes.synced) {
+        setSignOutSyncWarning({ reason: syncRes.reason });
+        return;
+      }
+      await executeSignOut();
+    } finally {
+      setCheckingSignOutSync(false);
+    }
   };
 
   const openPrivacyPage = () => {
@@ -2487,6 +2509,93 @@ export default function App() {
         userEmail={user?.email || ""}
         demoMode={demoMode}
       />
+
+      {/* Unsynced Offline Data Sign-Out Guard Modal */}
+      {signOutSyncWarning && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4 no-print"
+          onClick={() => setSignOutSyncWarning(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-amber-600 px-5 py-4 text-white flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase text-amber-100">
+                  Unsynced Offline Data Guard
+                </p>
+                <h3 className="text-base font-extrabold">
+                  ⚠️ Unsynced PE Data Detected
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSignOutSyncWarning(null)}
+                className="text-white/80 hover:text-white text-2xl font-bold px-2"
+              >
+                ×
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-sm text-slate-700 leading-relaxed">
+                {signOutSyncWarning.reason === "offline" ? (
+                  <>
+                    This device is currently <strong>offline</strong>. Because
+                    signing out clears the device&apos;s local offline cache for
+                    student privacy, signing out now would{" "}
+                    <strong className="text-rose-700">
+                      permanently discard any unsynced PE scores or times
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Some scores or roster edits are still{" "}
+                    <strong>waiting to sync to the cloud</strong>. Signing out
+                    clears the local offline cache for student privacy, which
+                    would{" "}
+                    <strong className="text-rose-700">
+                      permanently discard unsynced changes
+                    </strong>
+                    .
+                  </>
+                )}
+              </p>
+              <p className="text-xs text-slate-500">
+                Reconnect to Wi-Fi or cellular and stay signed in until the top
+                badge says <strong>Cloud Synced</strong>, then sign out safely.
+              </p>
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSignOutSyncWarning(null)}
+                  className="w-full rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white px-4 py-2.5 text-xs font-extrabold"
+                >
+                  Stay Signed In &amp; Wait for Sync (Recommended)
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingSignOutSync}
+                    onClick={() => handleSignOut()}
+                    className="flex-1 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 text-xs font-bold disabled:opacity-50"
+                  >
+                    {checkingSignOutSync ? "Checking Sync..." : "🔄 Retry Sync Check"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeSignOut()}
+                    className="flex-1 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 px-3 py-2 text-xs font-bold"
+                  >
+                    Sign Out &amp; Discard
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

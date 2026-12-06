@@ -7,6 +7,7 @@ import {
   persistentMultipleTabManager,
   terminate,
   clearIndexedDbPersistence,
+  waitForPendingWrites,
 } from "firebase/firestore";
 
 // Use the Vercel same-origin auth proxy when hosted on production domains
@@ -54,6 +55,33 @@ if (isFirebaseConfigured) {
     db = getFirestore(app);
   }
   auth = getAuth(app);
+}
+
+/**
+ * Checks whether all local Firestore writes have synced to the cloud before signing out.
+ * Prevents wiping unsynced offline PE/FitnessGram scores when a device has no Wi-Fi/cellular signal.
+ */
+export async function checkPendingCloudSync(timeoutMs = 3000) {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return { synced: false, reason: "offline" };
+  }
+  if (!db) return { synced: true };
+  try {
+    let timerId = null;
+    const result = await Promise.race([
+      waitForPendingWrites(db).then(() => ({ synced: true })),
+      new Promise((resolve) => {
+        timerId = setTimeout(
+          () => resolve({ synced: false, reason: "pending_writes" }),
+          timeoutMs
+        );
+      }),
+    ]);
+    if (timerId) clearTimeout(timerId);
+    return result;
+  } catch {
+    return { synced: false, reason: "pending_writes" };
+  }
 }
 
 /**

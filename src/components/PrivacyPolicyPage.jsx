@@ -172,12 +172,14 @@ export default function PrivacyPolicyPage({
                 via HTTPS (TLS) and encrypted at rest by Google Cloud Firestore.
               </li>
               <li>
-                <strong>Shared Device Offline Cache Wipe:</strong> Menifee-Fit
-                supports offline caching for outdoor PE fields without Wi-Fi.
-                Whenever a teacher clicks <strong>Sign Out</strong>, Menifee-Fit
-                automatically clears the device&apos;s local offline Firestore
-                cache so student rosters do not remain on shared school iPads or
-                Chromebooks.
+                <strong>Shared Device Offline Cache Wipe (with Sync Guard):</strong>{" "}
+                Menifee-Fit supports offline caching for outdoor PE fields
+                without Wi-Fi. When a teacher clicks <strong>Sign Out</strong>,
+                Menifee-Fit first verifies that all offline scores have synced
+                to the cloud (warning the teacher if the device is still offline
+                so class data is never lost) and then automatically clears the
+                device&apos;s local offline Firestore cache so student rosters
+                do not remain on shared school iPads or Chromebooks.
               </li>
             </ul>
           </section>
