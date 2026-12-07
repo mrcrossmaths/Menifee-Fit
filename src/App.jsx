@@ -1086,118 +1086,185 @@ export default function App() {
     // Separate Standalone Super Admin Login Screen (/admin)
     if (adminLoginView && isFirebaseConfigured) {
       return (
-        <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl border border-slate-800 overflow-hidden">
-            <div className="p-6 text-white bg-slate-900 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  Standalone Administrator Portal
+        <div className="min-h-screen bg-slate-950 flex flex-col">
+          <header className="bg-slate-900 text-white border-b border-slate-800 shadow-md">
+            <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-lg font-extrabold tracking-tight">
+                  Menifee-Fit
                 </span>
-                <OfflineSyncBadge demoMode={false} />
-              </div>
-              <h1 className="text-2xl font-extrabold tracking-tight">
-                Super Admin Login
-              </h1>
-              <p className="text-xs text-slate-300">
-                Manage school accounts, approve teacher requests, and support schools—separate from any individual school account.
-              </p>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Sign in with your authorized <strong>Super Admin Google Account</strong>. You will go straight to the Super Admin Console without being tied to a school.
-              </p>
-
-              <button
-                type="button"
-                disabled={authSubmitting}
-                onClick={handleGoogleSignIn}
-                className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-sm shadow-xs transition flex items-center justify-center gap-2.5"
-              >
-                <svg className="w-5 h-5 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                  />
-                </svg>
-                <span>
-                  {authSubmitting
-                    ? "Signing in..."
-                    : "Sign in as Super Admin"}
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300">
+                  Admin Portal
                 </span>
-              </button>
-
-              {authError && (
-                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
-                  {authError}
+                <div className="hidden sm:block">
+                  <OfflineSyncBadge demoMode={false} />
                 </div>
-              )}
-
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openPublicRecordsPage}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-xs transition flex items-center gap-1.5"
+                >
+                  <span>🏆</span>
+                  <span>School PE Records</span>
+                </button>
                 <button
                   type="button"
                   onClick={openTeacherLoginScreen}
-                  className="text-slate-600 hover:text-slate-900 font-semibold"
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition"
                 >
-                  ← Teacher Sign-In
+                  Teacher Sign-In
                 </button>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={openPrivacyPage}
-                    className="text-slate-500 hover:text-slate-900 hover:underline font-semibold"
-                  >
-                    Privacy Policy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={openPublicRecordsPage}
-                    className="text-amber-800 hover:underline font-semibold"
-                  >
-                    🏆 Student Records
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={openPrivacyPage}
+                  className="px-2.5 py-1.5 rounded-xl text-slate-300 hover:text-white text-xs font-semibold transition"
+                >
+                  Privacy
+                </button>
               </div>
             </div>
-          </div>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center p-4">
+            <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl border border-slate-800 overflow-hidden">
+              <div className="p-6 text-white bg-slate-900 space-y-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Standalone Administrator Portal
+                </span>
+                <h1 className="text-2xl font-extrabold tracking-tight">
+                  Super Admin Login
+                </h1>
+                <p className="text-xs text-slate-300">
+                  Manage school accounts, approve teacher requests, and support schools—separate from any individual school account.
+                </p>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Sign in with your authorized <strong>Super Admin Google Account</strong>. You will go straight to the Super Admin Console without being tied to a school.
+                </p>
+
+                <button
+                  type="button"
+                  disabled={authSubmitting}
+                  onClick={handleGoogleSignIn}
+                  className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-sm shadow-xs transition flex items-center justify-center gap-2.5"
+                >
+                  <svg className="w-5 h-5 shrink-0 bg-white rounded-full p-0.5" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                    />
+                  </svg>
+                  <span>
+                    {authSubmitting
+                      ? "Signing in..."
+                      : "Sign in as Super Admin"}
+                  </span>
+                </button>
+
+                {authError && (
+                  <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
+                    {authError}
+                  </div>
+                )}
+              </div>
+            </div>
+          </main>
         </div>
       );
     }
 
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
-          <div
-            className="p-6 text-white space-y-1.5"
-            style={{ backgroundColor: "#0f4c81" }}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-sky-200">
-                PE &amp; FitnessGram PWA
-              </span>
-              <OfflineSyncBadge demoMode={!isFirebaseConfigured} />
+      <div className="min-h-screen bg-slate-100 flex flex-col">
+        {/* Top Public Header with Prominent School PE Records Link */}
+        <header
+          className="text-white shadow-md"
+          style={{ backgroundColor: "#0f4c81" }}
+        >
+          <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-lg sm:text-xl font-extrabold tracking-tight">
+                    Menifee-Fit
+                  </span>
+                  <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/15 text-sky-100">
+                    PE &amp; FitnessGram
+                  </span>
+                </div>
+              </div>
+              <div className="hidden md:block">
+                <OfflineSyncBadge demoMode={!isFirebaseConfigured} />
+              </div>
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight">
-              Menifee-Fit
-            </h1>
-            <p className="text-xs text-sky-100">
-              Offline-ready PE roster, stopwatch timer, and FitnessGram data tracker for Periods 1–6.
-            </p>
-          </div>
 
-          <div className="p-6 space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={openPublicRecordsPage}
+                className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shadow-xs transition flex items-center gap-1.5"
+              >
+                <span>🏆</span>
+                <span>Public School PE Records</span>
+              </button>
+              <button
+                type="button"
+                onClick={openPrivacyPage}
+                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition"
+              >
+                Privacy Policy
+              </button>
+              {isFirebaseConfigured && (
+                <button
+                  type="button"
+                  onClick={openAdminLoginScreen}
+                  className="hidden sm:inline-flex px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sky-100 text-xs font-semibold transition"
+                >
+                  Super Admin
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:py-8">
+          <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
+            <div
+              className="p-6 text-white space-y-1.5"
+              style={{ backgroundColor: "#0f4c81" }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-sky-200">
+                  Teacher Portal
+                </span>
+                <div className="md:hidden">
+                  <OfflineSyncBadge demoMode={!isFirebaseConfigured} />
+                </div>
+              </div>
+              <h1 className="text-2xl font-extrabold tracking-tight">
+                Teacher Sign In
+              </h1>
+              <p className="text-xs text-sky-100">
+                Offline-ready PE roster, stopwatch timer, and FitnessGram data tracker for Periods 1–6.
+              </p>
+            </div>
+
+            <div className="p-6 space-y-5">
             {reportLinkTarget && (
               <div className="text-xs bg-sky-50 border border-sky-200 text-sky-900 rounded-xl p-3">
                 Sign in with your teacher account (or Super Admin) to open the shared batch progress report link.
@@ -1409,41 +1476,50 @@ export default function App() {
               </>
             )}
 
-            {/* Public Student Records Link & Separate Super Admin Login */}
-            <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            {/* Secondary Footer Links inside Card */}
+            <div className="pt-3 border-t border-slate-200 flex items-center justify-center gap-4 text-[11px]">
               <button
                 type="button"
-                onClick={openPublicRecordsPage}
-                className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 font-bold text-xs transition flex items-center justify-center gap-2"
+                onClick={openPrivacyPage}
+                className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
               >
-                <span>🏆</span>
-                <span>Public School PE Records (No Sign-In Required)</span>
+                Student Data &amp; Privacy Policy
               </button>
-
-              <div className="flex items-center justify-center gap-4 text-[11px]">
-                <button
-                  type="button"
-                  onClick={openPrivacyPage}
-                  className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
-                >
-                  Student Data &amp; Privacy Policy
-                </button>
-                {isFirebaseConfigured && (
-                  <>
-                    <span className="text-slate-300">•</span>
-                    <button
-                      type="button"
-                      onClick={openAdminLoginScreen}
-                      className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
-                    >
-                      Super Admin Login →
-                    </button>
-                  </>
-                )}
-              </div>
+              {isFirebaseConfigured && (
+                <>
+                  <span className="text-slate-300">•</span>
+                  <button
+                    type="button"
+                    onClick={openAdminLoginScreen}
+                    className="font-semibold text-slate-500 hover:text-slate-900 hover:underline"
+                  >
+                    Super Admin Login →
+                  </button>
+                </>
+              )}
+            </div>
             </div>
           </div>
-        </div>
+        </main>
+
+        <footer className="py-3.5 px-4 text-center text-[11px] text-slate-500 border-t border-slate-200 bg-white">
+          Menifee-Fit PE &amp; FitnessGram • Zero Student IDs •{" "}
+          <button
+            type="button"
+            onClick={openPublicRecordsPage}
+            className="text-[#0f4c81] font-semibold hover:underline"
+          >
+            Public School PE Records
+          </button>
+          {" • "}
+          <button
+            type="button"
+            onClick={openPrivacyPage}
+            className="text-[#0f4c81] font-semibold hover:underline"
+          >
+            Student Data &amp; Privacy Policy
+          </button>
+        </footer>
       </div>
     );
   }
