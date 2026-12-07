@@ -31,6 +31,7 @@ import {
   computeAnonymousPublicRecords,
   normalizeRecordsAccessCode,
 } from "./recordsUtils";
+import { buildSampleTestSchoolDataset } from "./sampleSeedBuilder";
 
 const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v4";
 const demoListeners = new Set();
@@ -2898,4 +2899,272 @@ export async function bulkImportHistoricalScores(
     activitiesCreated: activitiesToCreate.length,
     scoresImported,
   };
+}
+
+// ---------- Super Admin Sample Test School (Sandbox Seed & Clean Wipe) ----------
+
+export async function adminCreateSampleTestSchool(
+  { adminUid = "demo-admin" } = {},
+  demoMode = false
+) {
+  const dataset = buildSampleTestSchoolDataset({ adminUid });
+  const {
+    workspacePayload,
+    activeYear,
+    prevYear,
+    activeStudents,
+    prevStudents,
+    activeActivities,
+    prevActivities,
+  } = dataset;
+
+  if (demoMode) {
+    const state = readDemoState();
+    const wsId = generateId("ws_sample");
+    const activeYrId = generateId("yr");
+    const prevYrId = generateId("yr");
+
+    const createdWs = { id: wsId, ...workspacePayload, createdAt: Date.now() };
+    const createdActiveYr = { id: activeYrId, ...activeYear, createdAt: Date.now() };
+    const createdPrevYr = {
+      id: prevYrId,
+      ...prevYear,
+      createdAt: Date.now() - 86400000 * 365,
+    };
+
+    state.workspaces = [...(state.workspaces || []), createdWs];
+    state.schoolYearsByWorkspace[wsId] = [createdActiveYr, createdPrevYr];
+    state.studentsByYear[activeYrId] = activeStudents.map((s) => ({
+      ...s,
+      createdAt: Date.now(),
+    }));
+    state.studentsByYear[prevYrId] = prevStudents.map((s) => ({
+      ...s,
+      createdAt: Date.now() - 86400000 * 365,
+    }));
+    state.activitiesByYear[activeYrId] = activeActivities.map((a, idx) => ({
+      id: generateId(`act_cur_${idx}`),
+      ...a,
+      createdAt: Date.now() - idx * 60000,
+      updatedAt: Date.now() - idx * 60000,
+    }));
+    state.activitiesByYear[prevYrId] = prevActivities.map((a, idx) => ({
+      id: generateId(`act_prev_${idx}`),
+      ...a,
+      createdAt: Date.now() - 86400000 * 300 - idx * 60000,
+      updatedAt: Date.now() - 86400000 * 300 - idx * 60000,
+    }));
+    state.reportBatchesByWorkspace[wsId] = [];
+
+    const publicSnapshot = computeAnonymousPublicRecords({
+      workspace: createdWs,
+      activeYear: createdActiveYr,
+      students: state.studentsByYear[activeYrId],
+      activities: state.activitiesByYear[activeYrId],
+    });
+    if (publicSnapshot && createdWs.publicRecordsCode) {
+      state.publicRecordsByCode = {
+        ...state.publicRecordsByCode,
+        [createdWs.publicRecordsCode]: {
+          ...publicSnapshot,
+          accessCode: createdWs.publicRecordsCode,
+          updatedAt: Date.now(),
+        },
+      };
+    }
+
+    writeDemoState(state);
+    return {
+      workspace: createdWs,
+      studentsCount: activeStudents.length + prevStudents.length,
+      activitiesCount: activeActivities.length + prevActivities.length,
+      yearsCount: 2,
+    };
+  }
+
+  // 1. Create Sandbox Workspace doc
+  const wsRef = await addDoc(collection(db, "workspaces"), {
+    ...workspacePayload,
+    createdAt: serverTimestamp(),
+  });
+  const createdWs = { id: wsRef.id, ...workspacePayload };
+
+  await syncWorkspaceJoinCodeIndex(wsRef.id, workspacePayload.joinCode, false);
+
+  // 2. Create Active & Archived School Years
+  const activeYrRef = await addDoc(
+    collection(db, "workspaces", wsRef.id, "schoolYears"),
+    {
+      ...activeYear,
+      createdAt: serverTimestamp(),
+    }
+  );
+  const prevYrRef = await addDoc(
+    collection(db, "workspaces", wsRef.id, "schoolYears"),
+    {
+      ...prevYear,
+      createdAt: serverTimestamp(),
+    }
+  );
+
+  // 3. Batch-write Students (preserving exact IDs used in activity.results; ZERO studentId field!)
+  const writeStudentList = async (yearId, list) => {
+    const colRef = collection(
+      db,
+      "workspaces",
+      wsRef.id,
+      "schoolYears",
+      yearId,
+      "students"
+    );
+    for (let i = 0; i < list.length; i += 25) {
+      const chunk = list.slice(i, i + 25);
+      const batch = writeBatch(db);
+      chunk.forEach((stu) => {
+        const { id, ...fields } = stu;
+        batch.set(doc(colRef, id), {
+          ...fields,
+          createdAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+  };
+
+  await writeStudentList(activeYrRef.id, activeStudents);
+  await writeStudentList(prevYrRef.id, prevStudents);
+
+  // 4. Batch-write Activities
+  const writeActivityList = async (yearId, list) => {
+    const colRef = collection(
+      db,
+      "workspaces",
+      wsRef.id,
+      "schoolYears",
+      yearId,
+      "activities"
+    );
+    for (let i = 0; i < list.length; i += 8) {
+      const chunk = list.slice(i, i + 8);
+      const batch = writeBatch(db);
+      chunk.forEach((act) => {
+        batch.set(doc(colRef), {
+          ...act,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+  };
+
+  await writeActivityList(activeYrRef.id, activeActivities);
+  await writeActivityList(prevYrRef.id, prevActivities);
+
+  // 5. Publish Anonymous Public Records snapshot immediately so /records shows the Sample School
+  const publicSnapshot = computeAnonymousPublicRecords({
+    workspace: createdWs,
+    activeYear: { id: activeYrRef.id, ...activeYear },
+    students: activeStudents,
+    activities: activeActivities,
+  });
+  if (publicSnapshot && workspacePayload.publicRecordsCode) {
+    await syncPublicRecords(
+      workspacePayload.publicRecordsCode,
+      publicSnapshot,
+      false
+    );
+  }
+
+  return {
+    workspace: createdWs,
+    studentsCount: activeStudents.length + prevStudents.length,
+    activitiesCount: activeActivities.length + prevActivities.length,
+    yearsCount: 2,
+  };
+}
+
+export async function adminDeleteSampleTestSchool(workspace, demoMode = false) {
+  if (!workspace?.id) return;
+  const wsId = workspace.id;
+  const pubCode = normalizeRecordsAccessCode(workspace.publicRecordsCode);
+  const joinCode = String(workspace.joinCode || "").trim().toUpperCase();
+
+  if (demoMode) {
+    const state = readDemoState();
+    const years = state.schoolYearsByWorkspace?.[wsId] || [];
+    years.forEach((yr) => {
+      delete state.studentsByYear[yr.id];
+      delete state.activitiesByYear[yr.id];
+    });
+    delete state.schoolYearsByWorkspace[wsId];
+    delete state.reportBatchesByWorkspace[wsId];
+    if (pubCode && state.publicRecordsByCode?.[pubCode]?.workspaceId === wsId) {
+      const nextPub = { ...state.publicRecordsByCode };
+      delete nextPub[pubCode];
+      state.publicRecordsByCode = nextPub;
+    }
+    state.workspaces = (state.workspaces || []).filter((w) => w.id !== wsId);
+    writeDemoState(state);
+    return;
+  }
+
+  // Deep-delete subcollections: students, activities, schoolYears, reportBatches
+  const yearsSnap = await getDocs(
+    collection(db, "workspaces", wsId, "schoolYears")
+  );
+  for (const yrDoc of yearsSnap.docs) {
+    const yearId = yrDoc.id;
+
+    const stuSnap = await getDocs(
+      collection(db, "workspaces", wsId, "schoolYears", yearId, "students")
+    );
+    for (let i = 0; i < stuSnap.docs.length; i += 200) {
+      const batch = writeBatch(db);
+      stuSnap.docs.slice(i, i + 200).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    const actSnap = await getDocs(
+      collection(db, "workspaces", wsId, "schoolYears", yearId, "activities")
+    );
+    for (let i = 0; i < actSnap.docs.length; i += 100) {
+      const batch = writeBatch(db);
+      actSnap.docs.slice(i, i + 100).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    await deleteDoc(yrDoc.ref);
+  }
+
+  const batchesSnap = await getDocs(
+    collection(db, "workspaces", wsId, "reportBatches")
+  );
+  for (let i = 0; i < batchesSnap.docs.length; i += 100) {
+    const batch = writeBatch(db);
+    batchesSnap.docs.slice(i, i + 100).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+
+  if (pubCode) {
+    try {
+      await deletePublicRecordsByCode(pubCode, wsId, false);
+    } catch {
+      // ignore if already removed
+    }
+  }
+
+  if (joinCode) {
+    try {
+      const jcRef = doc(db, "workspaceJoinCodes", joinCode);
+      const jcSnap = await getDoc(jcRef);
+      if (jcSnap.exists() && jcSnap.data()?.workspaceId === wsId) {
+        await deleteDoc(jcRef);
+      }
+    } catch {
+      // ignore if already removed
+    }
+  }
+
+  await deleteDoc(doc(db, "workspaces", wsId));
 }

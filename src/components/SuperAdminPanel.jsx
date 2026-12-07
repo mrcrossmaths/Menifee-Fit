@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   adminAddTeacherToWorkspace,
+  adminCreateSampleTestSchool,
   adminCreateWorkspace,
   adminDeleteAccountRequest,
+  adminDeleteSampleTestSchool,
   adminDeleteWorkspace,
   adminMoveTeacherToSchool,
   adminPurgeLegacyStudentIds,
@@ -26,6 +28,7 @@ import {
   isSchoolPublicRecordsEnabled,
   normalizeRecordsAccessCode,
 } from "../lib/recordsUtils";
+import { SAMPLE_SANDBOX_NAME } from "../lib/sampleSeedBuilder";
 import FeedbackInbox from "./FeedbackInbox";
 
 function formatTimestamp(ts) {
@@ -184,7 +187,16 @@ export default function SuperAdminPanel({
   const [userSchoolDrafts, setUserSchoolDrafts] = useState({});
   const [movingKey, setMovingKey] = useState("");
   const [purgingIds, setPurgingIds] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState(false);
   const syncedJoinCodesRef = useRef(new Set());
+
+  const sampleSandboxWorkspace = useMemo(
+    () =>
+      workspaces.find(
+        (w) => w?.isSampleSandbox || w?.name === SAMPLE_SANDBOX_NAME
+      ) || null,
+    [workspaces]
+  );
 
   useEffect(() => {
     const unsubWs = subscribeAllWorkspaces(setWorkspaces, demoMode);
@@ -237,6 +249,63 @@ export default function SuperAdminPanel({
       alert("Could not purge legacy Student IDs: " + (err?.message || err));
     } finally {
       setPurgingIds(false);
+    }
+  };
+
+  const handleCreateSampleTestSchool = async () => {
+    if (sampleSandboxWorkspace) {
+      onSelectWorkspace?.(sampleSandboxWorkspace);
+      return;
+    }
+    if (
+      !confirm(
+        `Create "${SAMPLE_SANDBOX_NAME}" with fictional testing data (2 school years, 6 periods, 36 fictional students with ZERO Student IDs, all 6 FitnessGram exercises, legacy All-Time records, and a live public /records board)? Your real schools will not be touched.`
+      )
+    ) {
+      return;
+    }
+    setSampleBusy(true);
+    setStatusMsg("");
+    try {
+      const res = await adminCreateSampleTestSchool(
+        { adminUid: currentUser?.uid || "demo-admin" },
+        demoMode
+      );
+      setOpenSections((prev) => ({ ...prev, schools: true }));
+      setStatusMsg(
+        `Created "${res.workspace.name}" with ${res.yearsCount} school years, ${res.studentsCount} fictional student records (zero Student IDs), ${res.activitiesCount} FitnessGram activities, and published anonymous records to /records.`
+      );
+    } catch (err) {
+      alert("Could not create sample test school: " + (err?.message || err));
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const handleDeleteSampleTestSchool = async () => {
+    if (!sampleSandboxWorkspace) return;
+    if (
+      !confirm(
+        `Permanently delete "${sampleSandboxWorkspace.name}" and ALL of its fictional students, activities, school years, and public /records entry? Real schools will NOT be affected.`
+      )
+    ) {
+      return;
+    }
+    setSampleBusy(true);
+    setStatusMsg("");
+    try {
+      const deletingActive = activeWorkspaceId === sampleSandboxWorkspace.id;
+      await adminDeleteSampleTestSchool(sampleSandboxWorkspace, demoMode);
+      if (deletingActive && onExitWorkspace) {
+        onExitWorkspace();
+      }
+      setStatusMsg(
+        `Deleted "${sampleSandboxWorkspace.name}" and cleaned up all fictional sandbox data.`
+      );
+    } catch (err) {
+      alert("Could not delete sample test school: " + (err?.message || err));
+    } finally {
+      setSampleBusy(false);
     }
   };
 
@@ -990,6 +1059,38 @@ export default function SuperAdminPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {sampleSandboxWorkspace ? (
+            <>
+              <button
+                type="button"
+                disabled={sampleBusy}
+                onClick={() => onSelectWorkspace?.(sampleSandboxWorkspace)}
+                title="Open the fictional sandbox school to test rosters, activities, reports, and records"
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-900"
+              >
+                🧪 Open Sample School
+              </button>
+              <button
+                type="button"
+                disabled={sampleBusy}
+                onClick={handleDeleteSampleTestSchool}
+                title="Delete the fictional sandbox school and all its test records cleanly"
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-800"
+              >
+                {sampleBusy ? "Deleting..." : "🗑 Delete Sample School"}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={sampleBusy}
+              onClick={handleCreateSampleTestSchool}
+              title="Create a dedicated fictional test school with 2 years, 6 periods, 36 students (zero IDs), all 6 FitnessGram exercises, and public /records"
+              className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-900"
+            >
+              {sampleBusy ? "Creating Sample School..." : "🧪 Create Sample Test School"}
+            </button>
+          )}
           <button
             type="button"
             disabled={purgingIds || workspaces.length === 0}
