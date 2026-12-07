@@ -36,7 +36,6 @@ export default function ReportsView({
   onSelectPeriod,
   currentTeacherUid = "",
   isSchoolPublicRecordsLive = false,
-  publicRecordsCode = "",
   publicRecordsPageUrl = "",
   togglingPublicRecords = false,
   onToggleSchoolPublicRecords,
@@ -838,18 +837,13 @@ export default function ReportsView({
                     : "bg-slate-200 text-slate-600"
                 }`}
               >
-                {isSchoolPublicRecordsLive ? "Live" : "Private"}
+                {isSchoolPublicRecordsLive ? "Live on /records" : "Private"}
               </span>
-              {isSchoolPublicRecordsLive && publicRecordsCode && (
-                <span className="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-950 tracking-wider">
-                  Access Code: {publicRecordsCode}
-                </span>
-              )}
             </div>
             <p className="text-xs text-slate-600">
               {isSchoolPublicRecordsLive
-                ? "Students visit /records and enter your School Access Code above to view anonymous school, teacher, period, and gender records (no student names)."
-                : "Your school's student records page is currently private. Turn this on to generate a School Access Code so students can view anonymous records."}
+                ? "Your school's anonymous records (exercise, reps/time by school, period, teacher & gender—zero student names) are publicly viewable at /records with no sign-in required."
+                : "Your school's public records page is currently private. Turn this on to publish anonymous school & period records at /records."}
             </p>
           </div>
 
@@ -869,33 +863,27 @@ export default function ReportsView({
               {togglingPublicRecords
                 ? "Updating..."
                 : isSchoolPublicRecordsLive
-                ? "✓ Public (Turn Off)"
-                : "Enable School Records Page"}
+                ? "✓ Public (Make Private)"
+                : "Publish to Public /records"}
             </button>
 
-            {isSchoolPublicRecordsLive && publicRecordsCode && (
+            {isSchoolPublicRecordsLive && (
               <>
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(publicRecordsCode);
-                    setCopiedPublicLink("code");
-                    setTimeout(() => setCopiedPublicLink(false), 2000);
-                  }}
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold"
-                >
-                  {copiedPublicLink === "code" ? "Copied Code!" : "Copy Code"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(publicRecordsPageUrl);
+                    const directUrl = workspace?.id
+                      ? `${publicRecordsPageUrl}?school=${encodeURIComponent(
+                          workspace.id
+                        )}`
+                      : publicRecordsPageUrl;
+                    navigator.clipboard.writeText(directUrl);
                     setCopiedPublicLink("link");
                     setTimeout(() => setCopiedPublicLink(false), 2000);
                   }}
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
                 >
-                  {copiedPublicLink === "link" ? "Copied Link!" : "Copy Link"}
+                  {copiedPublicLink === "link" ? "Copied Link!" : "Copy Public Link"}
                 </button>
                 {onOpenPublicRecords && (
                   <button
@@ -903,7 +891,7 @@ export default function ReportsView({
                     onClick={onOpenPublicRecords}
                     className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-bold"
                   >
-                    Open /records
+                    Open Public /records
                   </button>
                 )}
               </>

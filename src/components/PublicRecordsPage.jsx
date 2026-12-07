@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { fetchPublicRecordByAccessCode } from "../lib/dataStore";
+import { fetchAllPublicRecords } from "../lib/dataStore";
 import { normalizeRecordsAccessCode } from "../lib/recordsUtils";
-
-const SESSION_CODE_KEY = "menifee_student_records_code";
 
 function formatShortDate(isoDate) {
   if (!isoDate) return "";
@@ -77,24 +75,13 @@ function genderAccentText(gender) {
   return "text-violet-700";
 }
 
-function readStoredSessionCode() {
-  try {
-    return normalizeRecordsAccessCode(sessionStorage.getItem(SESSION_CODE_KEY));
-  } catch {
-    return "";
-  }
-}
-
-function writeStoredSessionCode(code) {
-  try {
-    if (code) {
-      sessionStorage.setItem(SESSION_CODE_KEY, code);
-    } else {
-      sessionStorage.removeItem(SESSION_CODE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
+function readInitialSchoolQueryParam() {
+  if (typeof window === "undefined") return { schoolId: "", code: "" };
+  const params = new URLSearchParams(window.location.search);
+  return {
+    schoolId: String(params.get("school") || "").trim(),
+    code: normalizeRecordsAccessCode(params.get("code") || ""),
+  };
 }
 
 export default function PublicRecordsPage({
@@ -103,55 +90,50 @@ export default function PublicRecordsPage({
   onOpenPrivacy,
   demoMode = false,
 }) {
-  const [unlockedCode, setUnlockedCode] = useState(() => readStoredSessionCode());
-  const [codeInput, setCodeInput] = useState("");
-  const [activeSchool, setActiveSchool] = useState(null);
-  const [loading, setLoading] = useState(() => Boolean(readStoredSessionCode()));
-  const [submittingCode, setSubmittingCode] = useState(false);
+  const [schools, setSchools] = useState([]);
+  const [selectedSchoolId, setSelectedSchoolId] = useState("");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
 
-  // Student filters inside their school's records page
+  // Public viewer filters inside the chosen school's records board
   const [selectedExerciseId, setSelectedExerciseId] = useState("ALL");
   const [selectedTeacherUid, setSelectedTeacherUid] = useState("ALL");
   const [selectedPeriod, setSelectedPeriod] = useState("ALL");
   const [selectedGender, setSelectedGender] = useState("ALL");
 
-  // Load records whenever unlockedCode or refreshTick changes
+  // Load all participating schools' anonymous records publicly (no sign-in or access code required)
   useEffect(() => {
-    if (!unlockedCode) {
-      setActiveSchool(null);
-      setLoading(false);
-      return;
-    }
-
     let active = true;
     async function load() {
       setLoading(true);
       setError("");
       try {
-        const found = await fetchPublicRecordByAccessCode(
-          unlockedCode,
-          demoMode
-        );
+        const list = await fetchAllPublicRecords(demoMode);
         if (!active) return;
-        if (!found) {
-          writeStoredSessionCode("");
-          setUnlockedCode("");
-          setActiveSchool(null);
-          setError(
-            `No active school records found for code "${unlockedCode}". Please check the School Access Code with your PE teacher.`
-          );
-          return;
-        }
-        setActiveSchool(found);
+        setSchools(list);
+        const { schoolId, code } = readInitialSchoolQueryParam();
+        setSelectedSchoolId((prev) => {
+          if (prev && list.some((s) => s.workspaceId === prev)) return prev;
+          if (schoolId && list.some((s) => s.workspaceId === schoolId)) {
+            return schoolId;
+          }
+          if (code) {
+            const byCode = list.find(
+              (s) => normalizeRecordsAccessCode(s.accessCode || s.id) === code
+            );
+            if (byCode) return byCode.workspaceId;
+          }
+          if (list.length === 1) return list[0].workspaceId;
+          return "";
+        });
       } catch (err) {
         if (!active) return;
         console.error("Failed loading public records:", err);
         setError(
           err?.code === "permission-denied"
-            ? "Public school records are not enabled in Firestore rules yet. Ask your administrator to publish the latest firestore.rules."
-            : err?.message || "Could not load school records."
+            ? "Public school records directory is not enabled in Firestore rules yet. Ask your administrator to publish the latest firestore.rules."
+            : err?.message || "Could not load public school records."
         );
       } finally {
         if (active) setLoading(false);
@@ -161,7 +143,12 @@ export default function PublicRecordsPage({
     return () => {
       active = false;
     };
-  }, [unlockedCode, demoMode, refreshTick]);
+  }, [demoMode, refreshTick]);
+
+  const activeSchool = useMemo(
+    () => schools.find((s) => s.workspaceId === selectedSchoolId) || null,
+    [schools, selectedSchoolId]
+  );
 
   // Reset filters when switching schools
   useEffect(() => {
@@ -171,46 +158,14 @@ export default function PublicRecordsPage({
     setSelectedGender("ALL");
   }, [activeSchool?.workspaceId]);
 
-  const handleUnlockByCode = async (e) => {
-    e.preventDefault();
-    const cleanCode = normalizeRecordsAccessCode(codeInput);
-    if (!cleanCode) {
-      setError("Please enter your School Access Code.");
-      return;
+  const handleSelectSchool = (workspaceId) => {
+    setSelectedSchoolId(workspaceId);
+    if (typeof window !== "undefined") {
+      const nextUrl = workspaceId
+        ? `/records?school=${encodeURIComponent(workspaceId)}`
+        : "/records";
+      window.history.replaceState({}, "", nextUrl);
     }
-
-    setSubmittingCode(true);
-    setError("");
-    try {
-      const found = await fetchPublicRecordByAccessCode(cleanCode, demoMode);
-      if (!found) {
-        setError(
-          `No school records found for code "${cleanCode}". Double-check the code with your PE teacher (or make sure your teacher has enabled public records).`
-        );
-        return;
-      }
-      writeStoredSessionCode(cleanCode);
-      setActiveSchool(found);
-      setUnlockedCode(cleanCode);
-      setCodeInput("");
-    } catch (err) {
-      console.error("Failed verifying school access code:", err);
-      setError(
-        err?.code === "permission-denied"
-          ? "Public school records are not enabled in Firestore rules yet. Ask your administrator to publish the latest firestore.rules."
-          : err?.message || "Could not verify School Access Code."
-      );
-    } finally {
-      setSubmittingCode(false);
-    }
-  };
-
-  const handleChangeSchoolCode = () => {
-    writeStoredSessionCode("");
-    setUnlockedCode("");
-    setActiveSchool(null);
-    setError("");
-    setCodeInput("");
   };
 
   const exercises = useMemo(
@@ -280,131 +235,154 @@ export default function PublicRecordsPage({
     [exercises]
   );
 
-  // ---------- Gate: Require School Access Code ----------
-  if (!unlockedCode || (!activeSchool && !loading)) {
+  // ---------- Public Directory View (Loading / Error / Empty / Choose School) ----------
+  if (!activeSchool) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
-          <div
-            className="p-6 text-white space-y-1.5"
-            style={{ backgroundColor: "#0f4c81" }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
-                Menifee-Fit • Student Records
-              </span>
-              <span className="text-lg">🏆</span>
-            </div>
-            <h1 className="text-2xl font-extrabold tracking-tight">
-              School PE Records
-            </h1>
-            <p className="text-xs text-sky-100">
-              Enter your school&apos;s access code to view current school, teacher, period, and gender records.
-            </p>
-          </div>
-
-          <div className="p-6 space-y-4">
-            <form onSubmit={handleUnlockByCode} className="space-y-3">
+      <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+        <header className="bg-[#0f4c81] text-white shadow-md">
+          <div className="max-w-5xl mx-auto px-4 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center text-xl shrink-0">
+                🏆
+              </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  School Access Code
-                </label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    value={codeInput}
-                    onFocus={(e) => e.target.select()}
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData?.getData("text") || "";
-                      if (!pasted) return;
-                      e.preventDefault();
-                      const match = pasted.match(/access\s*code\s*:\s*([a-z0-9-]+)/i);
-                      const extracted = normalizeRecordsAccessCode(
-                        match ? match[1] : pasted
-                      );
-                      setCodeInput(extracted);
-                      setError("");
-                    }}
-                    onChange={(e) => {
-                      setCodeInput(normalizeRecordsAccessCode(e.target.value));
-                      if (error) setError("");
-                    }}
-                    placeholder="e.g., MVMSPE"
-                    className="w-full border border-slate-300 rounded-xl px-9 py-2.5 text-base font-mono font-bold uppercase tracking-widest text-center text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400"
-                  />
-                  {codeInput && (
-                    <button
-                      type="button"
-                      aria-label="Clear access code"
-                      onClick={() => {
-                        setCodeInput("");
-                        setError("");
-                      }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 text-xs font-bold flex items-center justify-center"
-                    >
-                      ×
-                    </button>
-                  )}
+                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+                  Menifee-Fit • Public PE Records
                 </div>
+                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                  School PE &amp; FitnessGram Records
+                </h1>
               </div>
-
-              {error && (
-                <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 leading-relaxed">
-                  {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={submittingCode}
-                className="w-full py-3 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white font-bold text-sm shadow-xs transition"
-              >
-                {submittingCode ? "Checking Code..." : "View My School's Records"}
-              </button>
-            </form>
-
-            {demoMode && (
-              <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-2.5 text-center">
-                Demo Mode School Access Code:{" "}
-                <strong className="font-mono">MVMSPE</strong>
-              </div>
-            )}
-
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600 leading-relaxed text-center">
-              <strong>Privacy Protected:</strong> All records are displayed anonymously—no student names or IDs are shown.
-              {onOpenPrivacy && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    onClick={onOpenPrivacy}
-                    className="text-[#0f4c81] font-semibold hover:underline"
-                  >
-                    Privacy Policy
-                  </button>
-                </>
-              )}
             </div>
-
-            <button
-              type="button"
-              onClick={onExitPublic}
-              className="w-full py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold"
-            >
-              {isSignedIn ? "← Back to Menifee-Fit" : "← Teacher Sign In"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRefreshTick((t) => t + 1)}
+                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition"
+              >
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={onExitPublic}
+                className="px-3.5 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold shadow-xs transition"
+              >
+                {isSignedIn ? "← Back to App" : "Teacher Sign In"}
+              </button>
+            </div>
           </div>
-        </div>
+        </header>
+
+        <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 sm:py-8 space-y-5">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong>Open Public Access &amp; Privacy Protected:</strong> Shows exercise records (reps &amp; times) by school, teacher, period, and gender—<strong>zero student names or IDs</strong> are ever displayed.
+            </span>
+            {onOpenPrivacy && (
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="text-[#0f4c81] font-bold hover:underline shrink-0"
+              >
+                Privacy Policy →
+              </button>
+            )}
+          </div>
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 text-xs">
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-8 text-center text-sm font-semibold text-slate-600">
+              Loading public school records...
+            </div>
+          ) : schools.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-8 text-center space-y-2">
+              <div className="text-base font-extrabold text-slate-900">
+                No Public School Records Published Yet
+              </div>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                PE teachers can publish their school&apos;s anonymous records board anytime from the{" "}
+                <strong>School Records</strong> tab after signing in.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <h2 className="text-base font-extrabold text-slate-900">
+                Choose a School ({schools.length})
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {schools.map((school) => (
+                  <button
+                    key={school.workspaceId}
+                    type="button"
+                    onClick={() => handleSelectSchool(school.workspaceId)}
+                    className="text-left bg-white rounded-2xl border border-slate-200 hover:border-[#0f4c81] hover:shadow-md transition overflow-hidden flex flex-col"
+                  >
+                    <div
+                      className="px-4 py-3 text-white flex items-center gap-3"
+                      style={{ backgroundColor: school.themeColor || "#0f4c81" }}
+                    >
+                      {school.logoDataUrl ? (
+                        <img
+                          src={school.logoDataUrl}
+                          alt={`${school.schoolName} logo`}
+                          className="w-10 h-10 rounded-lg object-contain bg-white p-1 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-white/15 flex items-center justify-center text-lg shrink-0">
+                          🏆
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-sm truncate">
+                          {school.schoolName}
+                        </div>
+                        {school.schoolYearLabel && (
+                          <div className="text-[11px] text-white/80">
+                            {school.schoolYearLabel}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="px-4 py-3 flex items-center justify-between text-xs text-slate-600">
+                      <span>
+                        {(school.exercises || []).length} activities tracked
+                      </span>
+                      <span className="font-bold text-[#0f4c81]">
+                        View Records →
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </main>
+
+        <footer className="py-4 px-4 text-center text-[11px] text-slate-500 border-t border-slate-200 bg-white">
+          Menifee-Fit PE &amp; FitnessGram • Public Anonymous Records Board (Zero student names or IDs)
+          {onOpenPrivacy && (
+            <>
+              {" • "}
+              <button
+                type="button"
+                onClick={onOpenPrivacy}
+                className="text-[#0f4c81] font-semibold hover:underline"
+              >
+                Student Privacy Policy
+              </button>
+            </>
+          )}
+        </footer>
       </div>
     );
   }
 
-  // ---------- Unlocked School Records Board ----------
+  // ---------- Public School Records Board ----------
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
       {/* Branded Public Header for This Specific School */}
@@ -429,7 +407,7 @@ export default function PublicRecordsPage({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-white/80">
-                    Menifee-Fit • Official School PE Records
+                    Menifee-Fit • Public School PE Records
                   </span>
                   {activeSchool?.schoolYearLabel && (
                     <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/20 text-white">
@@ -450,13 +428,24 @@ export default function PublicRecordsPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleChangeSchoolCode}
-                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition"
-              >
-                Change School Code
-              </button>
+              {schools.length > 1 && (
+                <select
+                  aria-label="Switch School"
+                  value={activeSchool.workspaceId}
+                  onChange={(e) => handleSelectSchool(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/25"
+                >
+                  {schools.map((s) => (
+                    <option
+                      key={s.workspaceId}
+                      value={s.workspaceId}
+                      className="text-slate-900"
+                    >
+                      {s.schoolName}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 type="button"
                 onClick={() => setRefreshTick((t) => t + 1)}

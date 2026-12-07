@@ -46,6 +46,7 @@ export default function ExercisesAndYearsManager({
   const [histGender, setHistGender] = useState("Overall");
   const [histScoreInput, setHistScoreInput] = useState("");
   const [histYearLabel, setHistYearLabel] = useState("");
+  const [histStudentName, setHistStudentName] = useState("");
   const [histNote, setHistNote] = useState("");
   const [savingHistRecord, setSavingHistRecord] = useState(false);
   const [histError, setHistError] = useState("");
@@ -122,6 +123,7 @@ export default function ExercisesAndYearsManager({
 
     const cleanYear = String(histYearLabel || "").trim().slice(0, 32) || "Legacy";
     const cleanNote = String(histNote || "").trim().slice(0, 60);
+    const cleanStudentName = String(histStudentName || "").trim().slice(0, 100);
 
     const nextEntry = {
       id: generateId("hrec"),
@@ -134,6 +136,7 @@ export default function ExercisesAndYearsManager({
       display,
       yearLabel: cleanYear,
       note: cleanNote,
+      ...(cleanStudentName ? { studentName: cleanStudentName } : {}),
       createdAt: Date.now(),
     };
 
@@ -146,6 +149,7 @@ export default function ExercisesAndYearsManager({
       );
       setHistScoreInput("");
       setHistYearLabel("");
+      setHistStudentName("");
       setHistNote("");
       setHistSuccess(
         `Saved ${selectedHistExercise.name} (${histGender}) All-Time Record: ${display} (${cleanYear}).`
@@ -512,24 +516,39 @@ export default function ExercisesAndYearsManager({
             />
           </div>
 
-          <div className="sm:col-span-3 flex gap-2 items-end">
-            <div className="flex-1 min-w-0">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Grade / Note (No Names)
-              </label>
-              <input
-                type="text"
-                maxLength={60}
-                value={histNote}
-                onChange={(e) => setHistNote(e.target.value)}
-                placeholder="e.g., 8th Grade"
-                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
-              />
-            </div>
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Student Name (Teacher-Only)
+            </label>
+            <input
+              type="text"
+              maxLength={100}
+              value={histStudentName}
+              onChange={(e) => setHistStudentName(e.target.value)}
+              placeholder="Hidden from public /records"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+            />
+          </div>
+
+          <div className="sm:col-span-9">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Public Grade / Note (No Student Names)
+            </label>
+            <input
+              type="text"
+              maxLength={60}
+              value={histNote}
+              onChange={(e) => setHistNote(e.target.value)}
+              placeholder="e.g., 8th Grade"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+            />
+          </div>
+
+          <div className="sm:col-span-3">
             <button
               type="submit"
               disabled={savingHistRecord}
-              className="py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs shrink-0"
+              className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs shrink-0"
             >
               {savingHistRecord ? "Saving..." : "+ Save"}
             </button>
@@ -560,6 +579,7 @@ export default function ExercisesAndYearsManager({
                   <th className="py-2 px-3">Exercise</th>
                   <th className="py-2 px-3">Division</th>
                   <th className="py-2 px-3">Record Mark</th>
+                  <th className="py-2 px-3">Holder (Teacher-Only)</th>
                   <th className="py-2 px-3">Year</th>
                   <th className="py-2 px-3">Note</th>
                   <th className="py-2 px-3 text-right">Action</th>
@@ -578,6 +598,9 @@ export default function ExercisesAndYearsManager({
                     </td>
                     <td className="py-2 px-3 font-mono font-extrabold text-amber-900">
                       {rec.display}
+                    </td>
+                    <td className="py-2 px-3 font-semibold text-slate-800">
+                      {rec.studentName || "—"}
                     </td>
                     <td className="py-2 px-3 text-slate-600">
                       {rec.yearLabel || "Legacy"}

@@ -146,10 +146,11 @@ export default function PrivacyPolicyPage({
                 <p className="text-xs text-slate-700">
                   Menifee-Fit contains no student chat, messaging, social feeds,
                   user forums, or unfiltered external web content. The optional
-                  student-facing{" "}
+                  public{" "}
                   <code className="bg-white px-1 rounded">/records</code> board
-                  is access-code gated and displays strictly anonymous aggregate
-                  records with zero student names or personal identifiers.
+                  displays strictly anonymous aggregate records (exercise,
+                  reps/time by school, teacher, period, and gender) with zero
+                  student names or personal identifiers.
                 </p>
               </div>
             </div>

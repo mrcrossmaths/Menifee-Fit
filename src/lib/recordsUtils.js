@@ -414,6 +414,360 @@ export function computeAnonymousPublicRecords({
 }
 
 /**
+ * Teacher-only School Records computation (runs strictly in-memory for signed-in teachers).
+ * NEVER published to /publicRecords.
+ * Includes the record-holding student's name(s), grade level, period, and teacher alongside
+ * All-Time / Legacy School Records (including optional teacher-only legacy holder name).
+ */
+function pickBetterTeacherRecord(existing, candidate, isTimed) {
+  if (!candidate || candidate.value === null || candidate.value === undefined) {
+    return existing || null;
+  }
+  if (!existing || existing.value === null || existing.value === undefined) {
+    return candidate;
+  }
+  const isBetter = isTimed
+    ? candidate.value < existing.value
+    : candidate.value > existing.value;
+  if (isBetter) return candidate;
+  if (candidate.value === existing.value) {
+    const mergedHolders = Array.from(
+      new Set([
+        ...(Array.isArray(existing.holders) ? existing.holders : []),
+        ...(Array.isArray(candidate.holders) ? candidate.holders : []),
+      ])
+    ).filter(Boolean);
+    return {
+      ...existing,
+      holders: mergedHolders,
+      studentName: mergedHolders.join(" & "),
+    };
+  }
+  return existing;
+}
+
+function applyTeacherCandidateToBucket(bucket, candidate, gender, isTimed) {
+  bucket.overall = pickBetterTeacherRecord(bucket.overall, candidate, isTimed);
+  if (gender) {
+    bucket.byGender[gender] = pickBetterTeacherRecord(
+      bucket.byGender[gender],
+      candidate,
+      isTimed
+    );
+  }
+}
+
+export function computeTeacherSchoolRecords({
+  workspace,
+  activeYear,
+  students = [],
+  activities = [],
+}) {
+  if (!workspace?.id) return null;
+
+  const studentById = new Map((students || []).map((s) => [s.id, s]));
+
+  const rawPeriods = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
+  const periods = PERIOD_NUMBERS.map((num) => {
+    const found = rawPeriods.find((p) => Number(p.number) === num);
+    return {
+      number: num,
+      label: String(found?.label || `Period ${num}`).trim() || `Period ${num}`,
+    };
+  });
+
+  const teacherMap = new Map();
+  getSchoolTeachers(workspace).forEach((t) => {
+    if (!t.isSuspended && t.uid) {
+      teacherMap.set(t.uid, {
+        uid: t.uid,
+        name: t.name || "PE Teacher",
+      });
+    }
+  });
+
+  const exerciseMap = new Map();
+  (Array.isArray(workspace.exercises) ? workspace.exercises : []).forEach((ex) => {
+    if (!ex?.id) return;
+    exerciseMap.set(ex.id, {
+      id: ex.id,
+      name: String(ex.name || ex.id).trim(),
+      activityType: ex.defaultType === "time" ? "time" : "count",
+      unit: String(ex.unit || "").trim(),
+    });
+  });
+
+  (activities || []).forEach((act) => {
+    if (!act?.exerciseId || exerciseMap.has(act.exerciseId)) return;
+    exerciseMap.set(act.exerciseId, {
+      id: act.exerciseId,
+      name: String(act.exerciseName || act.exerciseId).trim(),
+      activityType: act.activityType === "time" ? "time" : "count",
+      unit: String(act.unit || "").trim(),
+    });
+  });
+
+  const historicalRecords = getWorkspaceHistoricalRecords(workspace);
+  historicalRecords.forEach((rec) => {
+    const exId = String(rec.exerciseId || "").trim();
+    if (!exId || exerciseMap.has(exId)) return;
+    exerciseMap.set(exId, {
+      id: exId,
+      name: String(rec.exerciseName || exId).trim(),
+      activityType: rec.activityType === "time" ? "time" : "count",
+      unit: String(rec.unit || "").trim(),
+    });
+  });
+
+  const genderSet = new Set(["Female", "Male"]);
+  const accumulators = new Map();
+  exerciseMap.forEach((ex) => {
+    accumulators.set(ex.id, {
+      ...ex,
+      schoolRecord: createRecordBucket(),
+      legacyRecord: createRecordBucket(),
+      allTimeRecord: createRecordBucket(),
+      byPeriod: {},
+      byTeacher: {},
+    });
+  });
+
+  (activities || []).forEach((act) => {
+    if (!act?.exerciseId) return;
+    const acc = accumulators.get(act.exerciseId);
+    if (!acc) return;
+
+    const isTimed = act.activityType === "time";
+    const unit = String(act.unit || acc.unit || "").trim();
+    const actDate = String(act.date || "").trim();
+    const actPeriod = Number(act.period) || 0;
+
+    Object.entries(act.results || {}).forEach(([stuDocId, res]) => {
+      if (!res || res.status !== "recorded") return;
+
+      let value = null;
+      if (isTimed) {
+        const ms = Number(res.timeMs);
+        if (Number.isFinite(ms) && ms > 0) value = ms;
+      } else if (res.count !== null && res.count !== undefined && res.count !== "") {
+        const cnt = Number(res.count);
+        if (Number.isFinite(cnt) && cnt >= 0) value = cnt;
+      }
+      if (value === null) return;
+
+      const stu = studentById.get(stuDocId);
+      const teacherUid =
+        (stu ? getStudentOwnerUid(stu, workspace) : "") ||
+        String(act.teacherUid || "").trim() ||
+        String(workspace.ownerUid || "").trim() ||
+        "";
+      const teacherName = getTeacherLabel(
+        workspace,
+        teacherUid,
+        stu?.teacherName || act.teacherName || ""
+      );
+
+      if (teacherUid && !teacherMap.has(teacherUid)) {
+        teacherMap.set(teacherUid, { uid: teacherUid, name: teacherName });
+      }
+
+      const firstName = String(stu?.firstName || res.firstName || "").trim();
+      const lastName = String(stu?.lastName || res.lastName || "").trim();
+      const studentName = `${firstName} ${lastName}`.trim() || "Student";
+      const gradeLevel = String(stu?.gradeLevel || res.gradeLevel || "").trim();
+      const gender = normalizeGender(stu?.gender || res.gender || "");
+      if (gender) genderSet.add(gender);
+      const period = actPeriod || Number(stu?.period) || 0;
+
+      const display = isTimed
+        ? formatDuration(value)
+        : unit
+        ? `${value} ${unit}`
+        : String(value);
+
+      const candidate = {
+        value,
+        display,
+        date: actDate,
+        studentName,
+        holders: [studentName],
+        gradeLevel,
+        gender,
+        period,
+        teacherUid,
+        teacherName,
+      };
+
+      applyTeacherCandidateToBucket(acc.schoolRecord, candidate, gender, isTimed);
+
+      if (period >= 1 && period <= 6) {
+        const pKey = String(period);
+        if (!acc.byPeriod[pKey]) acc.byPeriod[pKey] = createRecordBucket();
+        applyTeacherCandidateToBucket(acc.byPeriod[pKey], candidate, gender, isTimed);
+      }
+
+      if (teacherUid) {
+        if (!acc.byTeacher[teacherUid]) {
+          acc.byTeacher[teacherUid] = {
+            ...createRecordBucket(),
+            byPeriod: {},
+          };
+        }
+        applyTeacherCandidateToBucket(
+          acc.byTeacher[teacherUid],
+          candidate,
+          gender,
+          isTimed
+        );
+        if (period >= 1 && period <= 6) {
+          const pKey = String(period);
+          if (!acc.byTeacher[teacherUid].byPeriod[pKey]) {
+            acc.byTeacher[teacherUid].byPeriod[pKey] = createRecordBucket();
+          }
+          applyTeacherCandidateToBucket(
+            acc.byTeacher[teacherUid].byPeriod[pKey],
+            candidate,
+            gender,
+            isTimed
+          );
+        }
+      }
+    });
+  });
+
+  const activeYearLabel = String(activeYear?.label || "").trim();
+
+  historicalRecords.forEach((rec) => {
+    const exId = String(rec.exerciseId || "").trim();
+    const acc = accumulators.get(exId);
+    if (!acc) return;
+    const isTimed = rec.activityType === "time" || acc.activityType === "time";
+    const value = Number(rec.value);
+    if (!Number.isFinite(value) || (isTimed ? value <= 0 : value < 0)) return;
+    const unit = String(rec.unit || acc.unit || "").trim();
+    const display =
+      String(rec.display || "").trim() ||
+      (isTimed ? formatDuration(value) : unit ? `${value} ${unit}` : String(value));
+    const rawGender = String(rec.gender || "").trim();
+    const normGender =
+      !rawGender || rawGender.toLowerCase() === "overall"
+        ? ""
+        : normalizeGender(rawGender);
+    if (normGender) genderSet.add(normGender);
+
+    const holderName = String(rec.studentName || "").trim();
+    const legacyCandidate = {
+      value,
+      display,
+      yearLabel: String(rec.yearLabel || "").trim() || "Legacy",
+      note: String(rec.note || "").trim().slice(0, 60),
+      studentName: holderName,
+      holders: holderName ? [holderName] : [],
+      isLegacy: true,
+    };
+    applyTeacherCandidateToBucket(
+      acc.legacyRecord,
+      legacyCandidate,
+      normGender,
+      isTimed
+    );
+  });
+
+  accumulators.forEach((acc) => {
+    const isTimed = acc.activityType === "time";
+    const resolveBestWithStatus = (curr, legacy) => {
+      if (!curr && !legacy) return null;
+      if (!legacy) {
+        return {
+          ...curr,
+          yearLabel: activeYearLabel,
+          isLegacy: false,
+          brokeLegacyRecord: false,
+        };
+      }
+      if (!curr) {
+        return {
+          ...legacy,
+          isLegacy: true,
+          brokeLegacyRecord: false,
+        };
+      }
+      const currentBeatsLegacy = isTimed
+        ? curr.value < legacy.value
+        : curr.value > legacy.value;
+      const currentTiesLegacy = curr.value === legacy.value;
+      if (currentBeatsLegacy) {
+        return {
+          ...curr,
+          yearLabel: activeYearLabel,
+          isLegacy: false,
+          brokeLegacyRecord: true,
+          previousRecordDisplay: legacy.display,
+          previousRecordYear: legacy.yearLabel,
+        };
+      }
+      if (currentTiesLegacy) {
+        const tiedNames = Array.from(
+          new Set([
+            ...(Array.isArray(curr.holders) ? curr.holders : []),
+            ...(Array.isArray(legacy.holders) ? legacy.holders : []),
+          ])
+        ).filter(Boolean);
+        return {
+          ...legacy,
+          studentName: tiedNames.join(" & "),
+          holders: tiedNames,
+          tiedThisYear: true,
+          brokeLegacyRecord: false,
+        };
+      }
+      return {
+        ...legacy,
+        isLegacy: true,
+        brokeLegacyRecord: false,
+      };
+    };
+
+    acc.allTimeRecord.overall = resolveBestWithStatus(
+      acc.schoolRecord.overall,
+      acc.legacyRecord.overall
+    );
+    const allGenders = new Set([
+      ...Object.keys(acc.schoolRecord.byGender || {}),
+      ...Object.keys(acc.legacyRecord.byGender || {}),
+    ]);
+    allGenders.forEach((g) => {
+      acc.allTimeRecord.byGender[g] = resolveBestWithStatus(
+        acc.schoolRecord.byGender?.[g] || null,
+        acc.legacyRecord.byGender?.[g] || null
+      );
+    });
+  });
+
+  const orderedGenders = Array.from(genderSet).sort((a, b) => {
+    const order = { Female: 0, Male: 1, "Non-Binary": 2 };
+    const oa = order[a] ?? 99;
+    const ob = order[b] ?? 99;
+    return oa !== ob ? oa - ob : a.localeCompare(b);
+  });
+
+  const teachers = Array.from(teacherMap.values()).sort((a, b) =>
+    String(a.name || "").localeCompare(String(b.name || ""))
+  );
+
+  return {
+    workspaceId: workspace.id,
+    schoolName: String(workspace.name || "PE Department").trim(),
+    subtitle: String(workspace.schoolName || "").trim(),
+    schoolYearLabel: activeYearLabel,
+    teachers,
+    periods,
+    genders: orderedGenders,
+    exercises: Array.from(accumulators.values()),
+  };
+}
+
+/**
  * Deterministic fingerprint of the snapshot (excluding timestamps) so we only
  * write to Firestore when records or school metadata actually change.
  */

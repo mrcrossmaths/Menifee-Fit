@@ -48,6 +48,7 @@ import ActivitiesHub from "./components/ActivitiesHub";
 import PeriodRosterManager from "./components/PeriodRosterManager";
 import ExercisesAndYearsManager from "./components/ExercisesAndYearsManager";
 import ReportsView from "./components/ReportsView";
+import TeacherSchoolRecords from "./components/TeacherSchoolRecords";
 import SuperAdminPanel from "./components/SuperAdminPanel";
 import BatchReportViewer from "./components/BatchReportViewer";
 import PublicRecordsPage from "./components/PublicRecordsPage";
@@ -179,8 +180,6 @@ export default function App() {
   const lastSyncedRecordsHashRef = useRef("");
   const [syncingPublicRecords, setSyncingPublicRecords] = useState(false);
   const [togglingPublicRecords, setTogglingPublicRecords] = useState(false);
-  const [settingsRecordsCodeDraft, setSettingsRecordsCodeDraft] = useState("");
-  const [savingRecordsCode, setSavingRecordsCode] = useState(false);
 
   // Navigation & UI state
   const [activeTab, setActiveTab] = useState("activities"); // activities | rosters | setup | reports | admin
@@ -740,9 +739,6 @@ export default function App() {
     setSettingsNameDraft(workspace?.name || "");
     setSettingsSchoolDraft(workspace?.schoolName || "");
     setSettingsTeacherNameDraft(currentTeacherName || "");
-    setSettingsRecordsCodeDraft(
-      normalizeRecordsAccessCode(workspace?.publicRecordsCode)
-    );
     setJoinCodeInput("");
     setSettingsStatus("");
     setSettingsOpen(true);
@@ -892,7 +888,6 @@ export default function App() {
           },
           demoMode
         );
-        setSettingsRecordsCodeDraft(codeToUse);
 
         const nextWs = {
           ...workspace,
@@ -914,7 +909,7 @@ export default function App() {
           }
         }
         setSettingsStatus(
-          `School Records Page is now LIVE! Students go to /records and enter Access Code: ${codeToUse}`
+          `Public School Records Page is now LIVE! Anyone can view your school's anonymous records at /records (no sign-in or access code required).`
         );
       } else {
         const oldCode = normalizeRecordsAccessCode(workspace.publicRecordsCode);
@@ -936,76 +931,6 @@ export default function App() {
       );
     } finally {
       setTogglingPublicRecords(false);
-    }
-  };
-
-  const handleSaveRecordsAccessCode = async (e) => {
-    e.preventDefault();
-    if (!workspace?.id) return;
-    const cleanCode = normalizeRecordsAccessCode(settingsRecordsCodeDraft);
-    if (!cleanCode || cleanCode.length < 4) {
-      setSettingsStatus(
-        "School Access Code must be at least 4 letters or numbers (e.g., MVMSPE)."
-      );
-      return;
-    }
-    const oldCode = normalizeRecordsAccessCode(workspace.publicRecordsCode);
-    if (cleanCode === oldCode) {
-      setSettingsStatus(`School Access Code is already ${cleanCode}.`);
-      return;
-    }
-
-    setSavingRecordsCode(true);
-    setSettingsStatus("");
-    try {
-      const taken = await isRecordsAccessCodeTaken(
-        cleanCode,
-        workspace.id,
-        demoMode
-      );
-      if (taken) {
-        setSettingsStatus(
-          `Access Code "${cleanCode}" is already used by another school. Please pick a different code.`
-        );
-        return;
-      }
-
-      await updateWorkspace(
-        workspace.id,
-        { publicRecordsCode: cleanCode },
-        demoMode
-      );
-      setSettingsRecordsCodeDraft(cleanCode);
-
-      if (isSchoolPublicRecordsLive && activeYear?.id) {
-        const nextWs = {
-          ...workspace,
-          publicRecordsEnabled: true,
-          publicRecordsCode: cleanCode,
-        };
-        const snapshot = computeAnonymousPublicRecords({
-          workspace: nextWs,
-          activeYear,
-          students,
-          activities,
-        });
-        if (snapshot) {
-          await syncPublicRecords(cleanCode, snapshot, demoMode);
-          lastSyncedRecordsHashRef.current = `${cleanCode}:${buildPublicRecordsHash(
-            snapshot
-          )}`;
-        }
-        if (oldCode && oldCode !== cleanCode) {
-          await deletePublicRecordsByCode(oldCode, workspace.id, demoMode);
-        }
-      }
-      setSettingsStatus(`Updated School Access Code to: ${cleanCode}`);
-    } catch (err) {
-      setSettingsStatus(
-        err?.message || "Could not update School Access Code."
-      );
-    } finally {
-      setSavingRecordsCode(false);
     }
   };
 
@@ -1492,7 +1417,7 @@ export default function App() {
                 className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 font-bold text-xs transition flex items-center justify-center gap-2"
               >
                 <span>🏆</span>
-                <span>Student PE Records (Enter School Access Code)</span>
+                <span>Public School PE Records (No Sign-In Required)</span>
               </button>
 
               <div className="flex items-center justify-center gap-4 text-[11px]">
@@ -1661,6 +1586,7 @@ export default function App() {
     : [
         { id: "activities", label: "Activities & Timer" },
         { id: "rosters", label: "Rosters (Periods 1–6)" },
+        { id: "records", label: "🏆 School Records" },
         { id: "setup", label: "Exercises & School Years" },
         { id: "reports", label: "Reports & Progress" },
         ...(isSuperAdmin ? [{ id: "admin", label: "Super Admin" }] : []),
@@ -2054,6 +1980,21 @@ export default function App() {
           />
         )}
 
+        {!isStandaloneAdminMode && effectiveTab === "records" && (
+          <TeacherSchoolRecords
+            workspace={workspace}
+            activeYear={activeYear}
+            students={students}
+            activities={activities}
+            isSchoolPublicRecordsLive={isSchoolPublicRecordsLive}
+            publicRecordsPageUrl={publicRecordsPageUrl}
+            togglingPublicRecords={togglingPublicRecords}
+            onToggleSchoolPublicRecords={handleToggleSchoolPublicRecords}
+            onOpenPublicRecords={openPublicRecordsPage}
+            demoMode={demoMode}
+          />
+        )}
+
         {!isStandaloneAdminMode && effectiveTab === "setup" && (
           <ExercisesAndYearsManager
             workspace={workspace}
@@ -2277,8 +2218,8 @@ export default function App() {
                 </div>
 
                 <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Allow students at your school to view anonymous records (overall school, teacher, period, and gender—no student names) by entering your school&apos;s Student Access Code at{" "}
-                  <span className="font-mono">/records</span>.
+                  Publish your school&apos;s anonymous PE records (exercise, reps/time by school, teacher, period, and gender—zero student names or IDs) openly at{" "}
+                  <span className="font-mono">/records</span> with no sign-in required.
                 </p>
 
                 <button
@@ -2302,84 +2243,33 @@ export default function App() {
 
                 {isSchoolPublicRecordsLive && (
                   <>
-                    <form
-                      onSubmit={handleSaveRecordsAccessCode}
-                      className="space-y-1.5"
-                    >
-                      <label className="block text-[11px] font-semibold text-slate-700">
-                        Student School Access Code (4–20 letters/numbers)
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          autoComplete="off"
-                          autoCapitalize="characters"
-                          spellCheck={false}
-                          value={settingsRecordsCodeDraft}
-                          onFocus={(e) => e.target.select()}
-                          onPaste={(e) => {
-                            const pasted = e.clipboardData?.getData("text") || "";
-                            if (!pasted) return;
-                            e.preventDefault();
-                            const match = pasted.match(/access\s*code\s*:\s*([a-z0-9-]+)/i);
-                            setSettingsRecordsCodeDraft(
-                              normalizeRecordsAccessCode(match ? match[1] : pasted)
-                            );
-                          }}
-                          onChange={(e) =>
-                            setSettingsRecordsCodeDraft(
-                              normalizeRecordsAccessCode(e.target.value)
-                            )
-                          }
-                          placeholder="e.g., MVMSPE"
-                          className="flex-1 min-w-0 border border-slate-300 rounded-lg bg-white px-2.5 py-1.5 text-xs font-mono font-bold uppercase tracking-wider text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400"
-                        />
-                        <button
-                          type="submit"
-                          disabled={savingRecordsCode}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold disabled:opacity-50 shrink-0"
-                        >
-                          {savingRecordsCode ? "Saving..." : "Save Code"}
-                        </button>
-                      </div>
-                    </form>
-
                     <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-[11px] text-amber-950">
+                      <div className="text-[11px] text-amber-950 min-w-0">
                         <div>
-                          URL: <span className="font-mono font-bold">/records</span>
+                          Public URL:{" "}
+                          <span className="font-mono font-bold">/records</span>
                         </div>
-                        <div>
-                          Code:{" "}
-                          <span className="font-mono font-extrabold text-sm tracking-wider">
-                            {publicRecordsCode}
-                          </span>
+                        <div className="text-[10px] text-amber-900/80">
+                          Open public access — no sign-in or access code needed
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => {
-                            navigator.clipboard.writeText(publicRecordsCode);
+                            const directUrl = workspace?.id
+                              ? `${publicRecordsPageUrl}?school=${encodeURIComponent(
+                                  workspace.id
+                                )}`
+                              : publicRecordsPageUrl;
+                            navigator.clipboard.writeText(directUrl);
                             setSettingsStatus(
-                              `Copied School Access Code: ${publicRecordsCode}`
+                              `Copied public school records link: ${directUrl}`
                             );
                           }}
                           className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-bold hover:bg-amber-100"
                         >
-                          Copy Code
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(publicRecordsPageUrl);
-                            setSettingsStatus(
-                              `Copied student records URL: ${publicRecordsPageUrl}`
-                            );
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50"
-                        >
-                          Copy Link
+                          Copy Public Link
                         </button>
                       </div>
                     </div>

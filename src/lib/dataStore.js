@@ -2295,6 +2295,56 @@ export async function fetchPublicRecordByAccessCode(
   return { id: snap.id, ...snap.data() };
 }
 
+export async function fetchAllPublicRecords(demoMode = false) {
+  if (demoMode) {
+    const state = readDemoState();
+    const list = [];
+    const seenWorkspaceIds = new Set();
+
+    Object.entries(state.publicRecordsByCode || {}).forEach(([code, rec]) => {
+      if (rec && rec.workspaceId) {
+        list.push({ id: code, ...rec });
+        seenWorkspaceIds.add(rec.workspaceId);
+      }
+    });
+
+    (state.workspaces || []).forEach((ws) => {
+      if (!ws?.publicRecordsEnabled || seenWorkspaceIds.has(ws.id)) return;
+      const code = normalizeRecordsAccessCode(ws.publicRecordsCode);
+      if (!code) return;
+      const years = state.schoolYearsByWorkspace?.[ws.id] || [];
+      const activeYear = years.find((y) => !y.archived) || years[0] || null;
+      const students = activeYear ? state.studentsByYear?.[activeYear.id] || [] : [];
+      const activities = activeYear
+        ? state.activitiesByYear?.[activeYear.id] || []
+        : [];
+      const computed = computeAnonymousPublicRecords({
+        workspace: ws,
+        activeYear,
+        students,
+        activities,
+      });
+      if (computed) {
+        list.push({ id: code, ...computed, updatedAt: Date.now() });
+      }
+    });
+
+    list.sort((a, b) =>
+      String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
+    );
+    return list;
+  }
+
+  const snap = await getDocs(collection(db, "publicRecords"));
+  const list = snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((rec) => rec && rec.workspaceId && rec.schoolName);
+  list.sort((a, b) =>
+    String(a.schoolName || "").localeCompare(String(b.schoolName || ""))
+  );
+  return list;
+}
+
 // ---------- Help, Feature Recommendations & Bug Reports (Feedback Inbox) ----------
 
 const ALLOWED_FEEDBACK_CATEGORIES = new Set([

@@ -309,15 +309,21 @@ const GUIDE_SECTIONS = [
     label: "Student Records",
     icon: "🏆",
     intro:
-      "Share an anonymous, zero-PII school records leaderboard at /records protected by a School Access Code—never showing student names or IDs.",
+      "View full School Records WITH student names in your signed-in School Records tab, and optionally publish a strictly anonymous, zero-PII records board publicly at /records.",
     cards: [
       {
-        title: "1. Enabling & Sharing Your School's Anonymous Records Board",
+        title: "1. Viewing School Records With Student Names (Teacher Backend)",
         steps: [
-          "Your school's public records page starts Private by default. To turn it on, click Enable School Records Page from the top banner in Reports & Progress (or inside Logo & Settings).",
-          "Menifee-Fit generates a School Access Code (for example, MVMSPE), which is completely separate from your private Teacher Join Code. You can customize this code (4–20 letters/numbers) inside Logo & Settings.",
-          "Click Copy Code and Copy Link to share your /records URL and School Access Code with students on your gym whiteboard or Google Classroom.",
-          "Privacy protection: Only top scores by Overall School, Teacher, Period (1–6), and Gender are published—zero student names, IDs, or personal data ever appear.",
+          "Click the 🏆 School Records tab in the top navigation bar anytime you are signed in to see your school's All-Time and current-year records WITH the record-holding student's name across Overall School, Gender, Period (1–6), and PE Teacher.",
+          "Click + Add / Manage All-Time Records to enter legacy records from past years (you can optionally enter the student's name for your private teacher view—it is automatically stripped from the public /records page).",
+        ],
+      },
+      {
+        title: "2. Publishing Your School's Open Public /records Board (Zero Student PII)",
+        steps: [
+          "Your school's public records board starts Private by default. To publish it, click Publish to Public /records from the School Records tab, Reports & Progress, or Logo & Settings.",
+          "Because the public /records page shows only exercise names, reps/times, school, teacher, period (1–6), and gender—with ZERO student names or IDs—anyone can browse it openly at /records with no sign-in or access code required.",
+          "Click Copy Public Link to share a direct link to your school's public records board on your class website or Google Classroom.",
         ],
         screenshot: {
           src: "/guide/13-public-student-records.png",

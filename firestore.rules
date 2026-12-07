@@ -43,7 +43,7 @@ rules_version = '2';
 //   Fields: workspaceId (string 1..128), updatedAt (timestamp)
 //
 // Collection: /publicRecords/{code}
-//   Access-code-gated, 100% anonymous school records board (zero student names/IDs/PII).
+//   Open public, 100% anonymous school records board (zero student names/IDs/PII).
 //   Fields: workspaceId (string 1..128), accessCode (string == code, 1..40),
 //           schoolName (string <=160), subtitle (string <=160), themeColor (string <=32),
 //           logoDataUrl (string <=250000), schoolYearLabel (string <=64),
@@ -483,12 +483,12 @@ service cloud.firestore {
       allow delete: if isWorkspaceTeacher(resource.data.workspaceId);
     }
 
-    // Public anonymized school records board keyed by School Access Code.
-    // Students must enter their school's access code (no public listing of other schools).
-    // Strict schema enforces zero student names, IDs, or PII.
+    // Open public anonymized school records board keyed by school records code.
+    // Publicly browseable (get & list) across participating schools on /records without an access code gate.
+    // Strict schema enforces zero student names, IDs, teacher emails, or other PII;
+    // writes remain strictly restricted to active teachers of the owning workspace.
     match /publicRecords/{code} {
-      allow get: if true;
-      allow list: if isSuperAdmin();
+      allow read: if true;
       allow create: if isValidPublicRecord(request.resource.data, code) &&
         isWorkspaceTeacher(request.resource.data.workspaceId);
       allow update: if isValidPublicRecord(request.resource.data, code) &&
