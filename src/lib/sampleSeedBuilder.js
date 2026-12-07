@@ -41,7 +41,7 @@ const FICTIONAL_ROSTER_TEMPLATES = [
   // Period 3 — 8th Grade PE (Coach Rivera)
   { period: 3, firstName: "Isabella", lastName: "Torres", gender: "Female", gradeLevel: "8", group: "Group A", teacherIdx: 0, returning: true },
   { period: 3, firstName: "Ethan", lastName: "Morales", gender: "Male", gradeLevel: "8", group: "Group A", teacherIdx: 0, returning: true },
-  { period: 3, firstName: "Riley", lastName: "Morgan", gender: "Non-Binary", gradeLevel: "8", group: "Group A", teacherIdx: 0, returning: true },
+  { period: 3, firstName: "Riley", lastName: "Morgan", gender: "Female", gradeLevel: "8", group: "Group A", teacherIdx: 0, returning: true },
   { period: 3, firstName: "Caleb", lastName: "Reed", gender: "Male", gradeLevel: "8", group: "Group B", teacherIdx: 0, returning: true },
   { period: 3, firstName: "Aria", lastName: "Nguyen", gender: "Female", gradeLevel: "8", group: "Group B", teacherIdx: 0, returning: true },
   { period: 3, firstName: "Julian", lastName: "Ward", gender: "Male", gradeLevel: "8", group: "Group B", teacherIdx: 0, returning: true },
@@ -68,7 +68,7 @@ const FICTIONAL_ROSTER_TEMPLATES = [
   { period: 6, firstName: "Scarlett", lastName: "Bryant", gender: "Female", gradeLevel: "8", group: "Group A", teacherIdx: 1, returning: true },
   { period: 6, firstName: "Dylan", lastName: "Russell", gender: "Male", gradeLevel: "8", group: "Group B", teacherIdx: 1, returning: true },
   { period: 6, firstName: "Grace", lastName: "Griffin", gender: "Female", gradeLevel: "8", group: "Group B", teacherIdx: 1, returning: true },
-  { period: 6, firstName: "Jordan", lastName: "Ellis", gender: "Non-Binary", gradeLevel: "8", group: "Group B", teacherIdx: 1, returning: true },
+  { period: 6, firstName: "Jordan", lastName: "Ellis", gender: "Male", gradeLevel: "8", group: "Group B", teacherIdx: 1, returning: true },
 ];
 
 function buildSamplePeriods() {

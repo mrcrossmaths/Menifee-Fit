@@ -224,7 +224,8 @@ export function computeAnonymousPublicRecords({
       // Skip scores if that teacher explicitly hid their classes
       if (teacherUid && hiddenSet.has(teacherUid)) return;
 
-      const gender = normalizeGender(stu?.gender || res.gender || "");
+      const rawGen = normalizeGender(stu?.gender || res.gender || "");
+      const gender = rawGen === "Female" || rawGen === "Male" ? rawGen : "";
       if (gender) genderSet.add(gender);
 
       const period = actPeriod || Number(stu?.period) || 0;
@@ -308,10 +309,12 @@ export function computeAnonymousPublicRecords({
         ? `${value} ${unit}`
         : String(value));
     const rawGender = String(rec.gender || "").trim();
-    const normGender =
+    const normalized =
       !rawGender || rawGender.toLowerCase() === "overall"
         ? ""
         : normalizeGender(rawGender);
+    const normGender =
+      normalized === "Female" || normalized === "Male" ? normalized : "";
     if (normGender) genderSet.add(normGender);
 
     const legacyCandidate = {
@@ -387,12 +390,7 @@ export function computeAnonymousPublicRecords({
     });
   });
 
-  const orderedGenders = Array.from(genderSet).sort((a, b) => {
-    const order = { Female: 0, Male: 1, "Non-Binary": 2 };
-    const oa = order[a] ?? 99;
-    const ob = order[b] ?? 99;
-    return oa !== ob ? oa - ob : a.localeCompare(b);
-  });
+  const orderedGenders = ["Female", "Male"];
 
   const teachers = Array.from(teacherMap.values()).sort((a, b) =>
     String(a.name || "").localeCompare(String(b.name || ""))
@@ -575,7 +573,8 @@ export function computeTeacherSchoolRecords({
       const lastName = String(stu?.lastName || res.lastName || "").trim();
       const studentName = `${firstName} ${lastName}`.trim() || "Student";
       const gradeLevel = String(stu?.gradeLevel || res.gradeLevel || "").trim();
-      const gender = normalizeGender(stu?.gender || res.gender || "");
+      const rawGen = normalizeGender(stu?.gender || res.gender || "");
+      const gender = rawGen === "Female" || rawGen === "Male" ? rawGen : "";
       if (gender) genderSet.add(gender);
       const period = actPeriod || Number(stu?.period) || 0;
 
@@ -649,10 +648,12 @@ export function computeTeacherSchoolRecords({
       String(rec.display || "").trim() ||
       (isTimed ? formatDuration(value) : unit ? `${value} ${unit}` : String(value));
     const rawGender = String(rec.gender || "").trim();
-    const normGender =
+    const normalized =
       !rawGender || rawGender.toLowerCase() === "overall"
         ? ""
         : normalizeGender(rawGender);
+    const normGender =
+      normalized === "Female" || normalized === "Male" ? normalized : "";
     if (normGender) genderSet.add(normGender);
 
     const holderName = String(rec.studentName || "").trim();
@@ -744,12 +745,7 @@ export function computeTeacherSchoolRecords({
     });
   });
 
-  const orderedGenders = Array.from(genderSet).sort((a, b) => {
-    const order = { Female: 0, Male: 1, "Non-Binary": 2 };
-    const oa = order[a] ?? 99;
-    const ob = order[b] ?? 99;
-    return oa !== ob ? oa - ob : a.localeCompare(b);
-  });
+  const orderedGenders = ["Female", "Male"];
 
   const teachers = Array.from(teacherMap.values()).sort((a, b) =>
     String(a.name || "").localeCompare(String(b.name || ""))

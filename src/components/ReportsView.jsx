@@ -729,7 +729,7 @@ export default function ReportsView({
         r.value !== null ? idx + 1 : "",
         r.lastName,
         r.firstName,
-        r.gender,
+        normalizeGender(r.gender) || "",
         r.gradeLevel,
         r.date,
         r.displayScore,
@@ -765,7 +765,7 @@ export default function ReportsView({
         stu.period,
         stu.lastName || "",
         stu.firstName || "",
-        stu.gender || "",
+        normalizeGender(stu.gender) || "",
         stu.gradeLevel || "",
         stu.group || "",
         ...exercises.map((ex) => {
@@ -1241,7 +1241,7 @@ export default function ReportsView({
                             {r.lastName}, {r.firstName}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
-                            {r.gender || "—"}
+                            {normalizeGender(r.gender) || "—"}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
                             {r.gradeLevel || "—"}
@@ -1627,7 +1627,6 @@ export default function ReportsView({
                   <option value="ALL">All Genders</option>
                   <option value="Female">Female</option>
                   <option value="Male">Male</option>
-                  <option value="Non-Binary">Non-Binary</option>
                 </select>
               </div>
 
@@ -1700,7 +1699,7 @@ export default function ReportsView({
                       r.groupRank,
                       r.lastName,
                       r.firstName,
-                      r.gender,
+                      normalizeGender(r.gender) || "",
                       r.gradeLevel,
                       r.teacherName,
                       r.period,
@@ -1918,7 +1917,9 @@ export default function ReportsView({
                             {stu.lastName}, {stu.firstName}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
-                            {stu.gender ? stu.gender.charAt(0) : "—"}
+                            {normalizeGender(stu.gender)
+                              ? normalizeGender(stu.gender).charAt(0)
+                              : "—"}
                           </td>
                           <td className="py-2 px-3 text-slate-600">
                             {stu.gradeLevel || "—"}

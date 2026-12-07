@@ -126,7 +126,8 @@ export default function TeacherSchoolRecords({
   );
   const genders = useMemo(() => {
     const raw = Array.isArray(recordsBoard?.genders) ? recordsBoard.genders : [];
-    return raw.length > 0 ? raw : ["Female", "Male"];
+    const filtered = raw.filter((g) => g === "Female" || g === "Male");
+    return filtered.length > 0 ? filtered : ["Female", "Male"];
   }, [recordsBoard]);
 
   const historicalRecords = useMemo(
@@ -472,7 +473,6 @@ export default function TeacherSchoolRecords({
                 <option value="Overall">Overall</option>
                 <option value="Female">Female</option>
                 <option value="Male">Male</option>
-                <option value="Non-Binary">Non-Binary</option>
               </select>
             </div>
 

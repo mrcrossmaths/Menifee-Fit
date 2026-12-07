@@ -46,6 +46,7 @@ export function normalizeGender(raw) {
   if (val === "f" || val === "female" || val === "girl" || val === "girls") {
     return "Female";
   }
+  // Non-Binary is hidden from active options/reports for now
   if (
     val === "x" ||
     val === "nb" ||
@@ -53,9 +54,9 @@ export function normalizeGender(raw) {
     val === "nonbinary" ||
     val === "other"
   ) {
-    return "Non-Binary";
+    return "";
   }
-  return String(raw).trim();
+  return "";
 }
 
 export function normalizeGrade(raw) {

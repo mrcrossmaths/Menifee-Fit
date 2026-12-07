@@ -187,7 +187,8 @@ export default function PublicRecordsPage({
 
   const genders = useMemo(() => {
     const raw = Array.isArray(activeSchool?.genders) ? activeSchool.genders : [];
-    return raw.length > 0 ? raw : ["Female", "Male"];
+    const filtered = raw.filter((g) => g === "Female" || g === "Male");
+    return filtered.length > 0 ? filtered : ["Female", "Male"];
   }, [activeSchool]);
 
   const visibleExercises = useMemo(() => {

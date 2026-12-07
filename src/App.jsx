@@ -1116,13 +1116,6 @@ export default function App() {
                 >
                   Teacher Sign-In
                 </button>
-                <button
-                  type="button"
-                  onClick={openPrivacyPage}
-                  className="px-2.5 py-1.5 rounded-xl text-slate-300 hover:text-white text-xs font-semibold transition"
-                >
-                  Privacy
-                </button>
               </div>
             </div>
           </header>
@@ -1222,22 +1215,6 @@ export default function App() {
                 <span>🏆</span>
                 <span>Public School PE Records</span>
               </button>
-              <button
-                type="button"
-                onClick={openPrivacyPage}
-                className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition"
-              >
-                Privacy Policy
-              </button>
-              {isFirebaseConfigured && (
-                <button
-                  type="button"
-                  onClick={openAdminLoginScreen}
-                  className="hidden sm:inline-flex px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sky-100 text-xs font-semibold transition"
-                >
-                  Super Admin
-                </button>
-              )}
             </div>
           </div>
         </header>

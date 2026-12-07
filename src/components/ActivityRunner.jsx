@@ -904,7 +904,7 @@ export default function ActivityRunner({
                     <div className="text-xs text-slate-500">
                       {[
                         stu.gradeLevel ? `Grade ${stu.gradeLevel}` : "",
-                        stu.gender || "",
+                        normalizeGender(stu.gender) || "",
                         stu.group || "",
                       ]
                         .filter(Boolean)

@@ -1,3 +1,5 @@
+import { normalizeGender } from "../lib/formatters";
+
 export default function StudentProgressCard({
   snapshot,
   schoolName = "",
@@ -65,7 +67,7 @@ export default function StudentProgressCard({
             Grade / Gender
           </div>
           <div className="font-semibold text-slate-800 mt-0.5">
-            Grade {student.gradeLevel || "—"} • {student.gender || "—"}
+            Grade {student.gradeLevel || "—"} • {normalizeGender(student.gender) || "—"}
           </div>
         </div>
         <div>

@@ -479,7 +479,6 @@ export default function ExercisesAndYearsManager({
               <option value="Overall">Overall</option>
               <option value="Female">Female</option>
               <option value="Male">Male</option>
-              <option value="Non-Binary">Non-Binary</option>
             </select>
           </div>
 

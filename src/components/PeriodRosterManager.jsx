@@ -588,7 +588,7 @@ export default function PeriodRosterManager({
       ...periodStudents.map((s) => [
         s.firstName || "",
         s.lastName || "",
-        s.gender || "",
+        normalizeGender(s.gender) || "",
         s.gradeLevel || "",
         s.group || "",
       ]),
@@ -1493,7 +1493,7 @@ export default function PeriodRosterManager({
                                       {stu.lastName}
                                     </td>
                                     <td className="py-1 px-3">
-                                      {stu.gender || "—"}
+                                      {normalizeGender(stu.gender) || "—"}
                                     </td>
                                     <td className="py-1 px-3">
                                       {stu.gradeLevel || "—"}
@@ -1705,7 +1705,6 @@ export default function PeriodRosterManager({
             >
               <option value="Female">Female</option>
               <option value="Male">Male</option>
-              <option value="Non-Binary">Non-Binary</option>
             </select>
           </div>
           <div className="sm:col-span-1">
@@ -1773,7 +1772,6 @@ export default function PeriodRosterManager({
               <option value="ALL">All Genders</option>
               <option value="Female">Female</option>
               <option value="Male">Male</option>
-              <option value="Non-Binary">Non-Binary</option>
             </select>
             <select
               value={filterGroup}
@@ -1965,8 +1963,7 @@ export default function PeriodRosterManager({
                           >
                             <option value="Female">Female</option>
                             <option value="Male">Male</option>
-                            <option value="Non-Binary">Non-Binary</option>
-                          </select>
+                                        </select>
                         </td>
                         <td className="py-2 px-4">
                           <input
@@ -2084,7 +2081,7 @@ export default function PeriodRosterManager({
                         )}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-700">
-                        {stu.gender || "—"}
+                        {normalizeGender(stu.gender) || "—"}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-700">
                         {stu.gradeLevel || "—"}
