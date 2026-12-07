@@ -262,7 +262,21 @@ export default function PublicRecordsPage({
       : null;
 
   const hasAnyRecordedScore = useMemo(
-    () => exercises.some((ex) => Boolean(ex?.schoolRecord?.overall)),
+    () =>
+      exercises.some((ex) =>
+        Boolean(ex?.schoolRecord?.overall || ex?.allTimeRecord?.overall)
+      ),
+    [exercises]
+  );
+
+  const hasAnyLegacyRecord = useMemo(
+    () =>
+      exercises.some((ex) =>
+        Boolean(
+          ex?.legacyRecord?.overall ||
+            Object.keys(ex?.legacyRecord?.byGender || {}).length > 0
+        )
+      ),
     [exercises]
   );
 
@@ -507,6 +521,16 @@ export default function PublicRecordsPage({
                   {exercises.map((ex) => {
                     const isTimed = ex.activityType === "time";
                     const overallRec = ex.schoolRecord?.overall || null;
+                    const allTimeOverall = ex.allTimeRecord?.overall || overallRec;
+                    const hasLegacyForEx = Boolean(
+                      ex.legacyRecord?.overall ||
+                        Object.keys(ex.legacyRecord?.byGender || {}).length > 0
+                    );
+                    const showSeparateCurrentYear =
+                      hasLegacyForEx &&
+                      allTimeOverall?.isLegacy &&
+                      overallRec &&
+                      overallRec.value !== allTimeOverall.value;
 
                     return (
                       <div
@@ -523,27 +547,102 @@ export default function PublicRecordsPage({
                         </div>
 
                         <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                          {/* Overall School Record Highlight */}
-                          <div className="rounded-xl bg-amber-50/80 border border-amber-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                            <div>
-                              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
-                                ★ Overall School Record
+                          {/* Overall / All-Time School Record Highlight */}
+                          <div className="space-y-2">
+                            <div
+                              className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                                allTimeOverall?.brokeLegacyRecord
+                                  ? "bg-emerald-50/90 border-emerald-300"
+                                  : "bg-amber-50/80 border-amber-200/80"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div
+                                  className={`text-[10px] font-bold uppercase tracking-wider flex flex-wrap items-center gap-1.5 ${
+                                    allTimeOverall?.brokeLegacyRecord
+                                      ? "text-emerald-800"
+                                      : "text-amber-800"
+                                  }`}
+                                >
+                                  <span>
+                                    {hasAnyLegacyRecord || hasLegacyForEx
+                                      ? "🏆 All-Time School Record"
+                                      : "★ Overall School Record"}
+                                  </span>
+                                  {allTimeOverall?.brokeLegacyRecord && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-700 text-white text-[9px] font-extrabold">
+                                      NEW RECORD!
+                                    </span>
+                                  )}
+                                  {allTimeOverall?.tiedThisYear && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">
+                                      TIED THIS YEAR
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-2xl font-extrabold text-slate-950 tracking-tight mt-0.5">
+                                  {allTimeOverall ? allTimeOverall.display : "—"}
+                                </div>
+                                {allTimeOverall?.note && (
+                                  <div className="text-[10px] text-slate-600 truncate">
+                                    {allTimeOverall.note}
+                                  </div>
+                                )}
                               </div>
-                              <div className="text-2xl font-extrabold text-slate-950 tracking-tight mt-0.5">
-                                {overallRec ? overallRec.display : "—"}
+                              <div className="text-right shrink-0 space-y-0.5">
+                                {allTimeOverall?.isLegacy &&
+                                  allTimeOverall?.yearLabel && (
+                                    <span className="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-200/90 text-amber-950">
+                                      {allTimeOverall.yearLabel}
+                                    </span>
+                                  )}
+                                {!allTimeOverall?.isLegacy &&
+                                  allTimeOverall?.date && (
+                                    <span className="block text-[11px] font-medium text-amber-900/75">
+                                      {formatShortDate(allTimeOverall.date)}
+                                    </span>
+                                  )}
+                                {allTimeOverall?.brokeLegacyRecord &&
+                                  allTimeOverall?.previousRecordDisplay && (
+                                    <div className="text-[10px] text-emerald-800 font-semibold">
+                                      Prev: {allTimeOverall.previousRecordDisplay}
+                                      {allTimeOverall.previousRecordYear
+                                        ? ` (${allTimeOverall.previousRecordYear})`
+                                        : ""}
+                                    </div>
+                                  )}
                               </div>
                             </div>
-                            {overallRec?.date && (
-                              <span className="text-[11px] font-medium text-amber-900/75 shrink-0">
-                                {formatShortDate(overallRec.date)}
-                              </span>
+
+                            {showSeparateCurrentYear && (
+                              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-slate-600">
+                                  This Year
+                                  {activeSchool?.schoolYearLabel
+                                    ? ` (${activeSchool.schoolYearLabel})`
+                                    : ""}
+                                  :
+                                </span>
+                                <span className="font-extrabold text-slate-900">
+                                  {overallRec.display}
+                                  {overallRec.date
+                                    ? ` • ${formatShortDate(overallRec.date)}`
+                                    : ""}
+                                </span>
+                              </div>
                             )}
                           </div>
 
                           {/* By Gender Records */}
                           <div className="grid grid-cols-2 gap-2">
                             {genders.map((g) => {
-                              const gRec = ex.schoolRecord?.byGender?.[g] || null;
+                              const gCurr = ex.schoolRecord?.byGender?.[g] || null;
+                              const gAllTime =
+                                ex.allTimeRecord?.byGender?.[g] || gCurr;
+                              const showGenderThisYear =
+                                gAllTime?.isLegacy &&
+                                gCurr &&
+                                gCurr.value !== gAllTime.value;
                               return (
                                 <div
                                   key={g}
@@ -552,18 +651,35 @@ export default function PublicRecordsPage({
                                   )}`}
                                 >
                                   <div
-                                    className={`text-[10px] font-bold uppercase tracking-wider ${genderAccentText(
+                                    className={`text-[10px] font-bold uppercase tracking-wider flex items-center justify-between gap-1 ${genderAccentText(
                                       g
                                     )}`}
                                   >
-                                    {g}
+                                    <span>{g}</span>
+                                    {gAllTime?.brokeLegacyRecord && (
+                                      <span className="text-[9px] font-extrabold text-emerald-700">
+                                        ★ NEW
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-base font-extrabold mt-0.5">
-                                    {gRec ? gRec.display : "—"}
+                                    {gAllTime ? gAllTime.display : "—"}
                                   </div>
-                                  {gRec?.date && (
-                                    <div className="text-[10px] opacity-70">
-                                      {formatShortDate(gRec.date)}
+                                  {gAllTime?.isLegacy && gAllTime?.yearLabel ? (
+                                    <div className="text-[10px] opacity-80 font-semibold">
+                                      All-Time ({gAllTime.yearLabel})
+                                      {gAllTime.note ? ` • ${gAllTime.note}` : ""}
+                                    </div>
+                                  ) : (
+                                    gAllTime?.date && (
+                                      <div className="text-[10px] opacity-70">
+                                        {formatShortDate(gAllTime.date)}
+                                      </div>
+                                    )
+                                  )}
+                                  {showGenderThisYear && (
+                                    <div className="text-[10px] opacity-80 mt-0.5 pt-0.5 border-t border-current/15">
+                                      This Year: <strong>{gCurr.display}</strong>
                                     </div>
                                   )}
                                 </div>

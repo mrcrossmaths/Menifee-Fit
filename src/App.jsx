@@ -2060,6 +2060,8 @@ export default function App() {
             schoolYears={schoolYears}
             activeYearId={activeYearId}
             onSelectYear={setActiveYearId}
+            currentTeacherUid={currentTeacherUid}
+            currentTeacherName={currentTeacherName}
             demoMode={demoMode}
           />
         )}

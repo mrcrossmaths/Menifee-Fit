@@ -17,6 +17,7 @@ rules_version = '2';
 //           publicRecordsEnabled (bool), publicRecordsCode (string <=40),
 //           publicRecordsHiddenTeacherUids (list <=100), themeColor (string <=32),
 //           logoDataUrl (string <=250000), exercises (list <=100),
+//           historicalRecords (list <=200, zero-PII legacy school records),
 //           inviteEmailLogs (map, admin-only), createdAt (timestamp, immutable)
 //
 //   Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}
@@ -232,6 +233,7 @@ service cloud.firestore {
           'themeColor',
           'logoDataUrl',
           'exercises',
+          'historicalRecords',
           'joinCode',
           'teacherEmails',
           'teacherNames',
@@ -259,6 +261,10 @@ service cloud.firestore {
         (!('exercises' in affected) || (
           request.resource.data.exercises is list &&
           request.resource.data.exercises.size() <= 100
+        )) &&
+        (!('historicalRecords' in affected) || (
+          request.resource.data.historicalRecords is list &&
+          request.resource.data.historicalRecords.size() <= 200
         )) &&
         (!('joinCode' in affected) || (
           request.resource.data.joinCode is string &&

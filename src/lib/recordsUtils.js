@@ -37,6 +37,17 @@ export function getHiddenPublicTeacherUids(workspace) {
   );
 }
 
+export function getWorkspaceHistoricalRecords(workspace) {
+  if (!Array.isArray(workspace?.historicalRecords)) return [];
+  return workspace.historicalRecords.filter(
+    (rec) =>
+      rec &&
+      typeof rec === "object" &&
+      String(rec.exerciseId || "").trim() &&
+      Number.isFinite(Number(rec.value))
+  );
+}
+
 export function isSchoolPublicRecordsEnabled(workspace) {
   return Boolean(
     workspace?.publicRecordsEnabled &&
@@ -152,6 +163,18 @@ export function computeAnonymousPublicRecords({
     }
   });
 
+  const historicalRecords = getWorkspaceHistoricalRecords(workspace);
+  historicalRecords.forEach((rec) => {
+    const exId = String(rec.exerciseId || "").trim();
+    if (!exId || exerciseMap.has(exId)) return;
+    exerciseMap.set(exId, {
+      id: exId,
+      name: String(rec.exerciseName || exId).trim(),
+      activityType: rec.activityType === "time" ? "time" : "count",
+      unit: String(rec.unit || "").trim(),
+    });
+  });
+
   // Prepare accumulators per exercise
   const genderSet = new Set(["Female", "Male"]);
   const accumulators = new Map();
@@ -159,6 +182,8 @@ export function computeAnonymousPublicRecords({
     accumulators.set(ex.id, {
       ...ex,
       schoolRecord: createRecordBucket(),
+      legacyRecord: createRecordBucket(),
+      allTimeRecord: createRecordBucket(),
       byPeriod: {},
       byTeacher: {},
     });
@@ -260,6 +285,105 @@ export function computeAnonymousPublicRecords({
           );
         }
       }
+    });
+  });
+
+  // Merge active-year school records & anonymous legacy school records into allTimeRecord
+  const activeYearLabel = String(activeYear?.label || "").trim();
+
+  historicalRecords.forEach((rec) => {
+    const exId = String(rec.exerciseId || "").trim();
+    const acc = accumulators.get(exId);
+    if (!acc) return;
+    const isTimed =
+      rec.activityType === "time" || acc.activityType === "time";
+    const value = Number(rec.value);
+    if (!Number.isFinite(value) || (isTimed ? value <= 0 : value < 0)) return;
+    const unit = String(rec.unit || acc.unit || "").trim();
+    const display =
+      String(rec.display || "").trim() ||
+      (isTimed
+        ? formatDuration(value)
+        : unit
+        ? `${value} ${unit}`
+        : String(value));
+    const rawGender = String(rec.gender || "").trim();
+    const normGender =
+      !rawGender || rawGender.toLowerCase() === "overall"
+        ? ""
+        : normalizeGender(rawGender);
+    if (normGender) genderSet.add(normGender);
+
+    const legacyCandidate = {
+      value,
+      display,
+      yearLabel: String(rec.yearLabel || "").trim() || "Legacy",
+      note: String(rec.note || "").trim().slice(0, 60),
+      isLegacy: true,
+    };
+    applyCandidateToBucket(acc.legacyRecord, legacyCandidate, normGender, isTimed);
+  });
+
+  accumulators.forEach((acc) => {
+    const isTimed = acc.activityType === "time";
+    const resolveBestWithStatus = (curr, legacy) => {
+      if (!curr && !legacy) return null;
+      if (!legacy) {
+        return {
+          ...curr,
+          yearLabel: activeYearLabel,
+          isLegacy: false,
+          brokeLegacyRecord: false,
+        };
+      }
+      if (!curr) {
+        return {
+          ...legacy,
+          isLegacy: true,
+          brokeLegacyRecord: false,
+        };
+      }
+      const currentBeatsLegacy = isTimed
+        ? curr.value < legacy.value
+        : curr.value > legacy.value;
+      const currentTiesLegacy = curr.value === legacy.value;
+      if (currentBeatsLegacy) {
+        return {
+          ...curr,
+          yearLabel: activeYearLabel,
+          isLegacy: false,
+          brokeLegacyRecord: true,
+          previousRecordDisplay: legacy.display,
+          previousRecordYear: legacy.yearLabel,
+        };
+      }
+      if (currentTiesLegacy) {
+        return {
+          ...legacy,
+          tiedThisYear: true,
+          brokeLegacyRecord: false,
+        };
+      }
+      return {
+        ...legacy,
+        isLegacy: true,
+        brokeLegacyRecord: false,
+      };
+    };
+
+    acc.allTimeRecord.overall = resolveBestWithStatus(
+      acc.schoolRecord.overall,
+      acc.legacyRecord.overall
+    );
+    const allGenders = new Set([
+      ...Object.keys(acc.schoolRecord.byGender || {}),
+      ...Object.keys(acc.legacyRecord.byGender || {}),
+    ]);
+    allGenders.forEach((g) => {
+      acc.allTimeRecord.byGender[g] = resolveBestWithStatus(
+        acc.schoolRecord.byGender?.[g] || null,
+        acc.legacyRecord.byGender?.[g] || null
+      );
     });
   });
 

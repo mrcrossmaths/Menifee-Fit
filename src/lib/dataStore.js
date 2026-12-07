@@ -380,6 +380,34 @@ function createInitialDemoState() {
         publicRecordsEnabled: true,
         publicRecordsCode: "MVMSPE",
         publicRecordsHiddenTeacherUids: [],
+        historicalRecords: [
+          {
+            id: "hrec_demo_1",
+            exerciseId: "mile",
+            exerciseName: "Mile Run",
+            activityType: "time",
+            unit: "time",
+            gender: "Female",
+            value: 375000,
+            display: "06:15.0",
+            yearLabel: "2022-2023",
+            note: "8th Grade",
+            createdAt: Date.now() - 86400000 * 100,
+          },
+          {
+            id: "hrec_demo_2",
+            exerciseId: "curlups",
+            exerciseName: "Curl-Ups",
+            activityType: "count",
+            unit: "reps",
+            gender: "Overall",
+            value: 72,
+            display: "72 reps",
+            yearLabel: "2023-2024",
+            note: "",
+            createdAt: Date.now() - 86400000 * 90,
+          },
+        ],
         themeColor: "#0f4c81",
         logoDataUrl: "",
         exercises: DEFAULT_EXERCISES,
@@ -2607,4 +2635,217 @@ export async function adminPurgeLegacyStudentIds(
   }
 
   return { studentsCleaned, activitiesCleaned, reportBatchesCleaned };
+}
+
+// ---------- Bulk Historical Score CSV Import ----------
+
+export async function bulkImportHistoricalScores(
+  workspaceId,
+  yearId,
+  parsedRows = [],
+  {
+    titlePrefix = "Historical Import",
+    teacherUid = "",
+    teacherName = "",
+  } = {},
+  demoMode = false
+) {
+  if (!workspaceId || !yearId || !Array.isArray(parsedRows) || parsedRows.length === 0) {
+    return { studentsAdded: 0, activitiesCreated: 0, scoresImported: 0 };
+  }
+
+  const cleanPrefix = String(titlePrefix || "Historical Import").trim() || "Historical Import";
+  const ownerUid = String(teacherUid || "").trim();
+  const ownerName = String(teacherName || "").trim();
+
+  // 1. Load existing students in the target school year so we match by name cleanly
+  let existingStudents = [];
+  if (demoMode) {
+    existingStudents = [...(readDemoState().studentsByYear?.[yearId] || [])];
+  } else {
+    const stuSnap = await getDocs(
+      collection(db, "workspaces", workspaceId, "schoolYears", yearId, "students")
+    );
+    existingStudents = stuSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
+  const byPeriodAndName = new Map();
+  const byNameOnly = new Map();
+  existingStudents.forEach((s) => {
+    const nameKey = buildStudentNameDedupeKey(s.firstName, s.lastName);
+    if (!nameKey) return;
+    byPeriodAndName.set(`${Number(s.period) || 1}|${nameKey}`, s);
+    if (!byNameOnly.has(nameKey)) byNameOnly.set(nameKey, s);
+  });
+
+  // 2. Resolve or queue creation of missing students (zero studentId!)
+  const newStudentsToCreate = []; // { tempRefId, payload }
+  const resolvedRows = [];
+
+  parsedRows.forEach((row) => {
+    const period = Number(row.period) || 1;
+    const nameKey = buildStudentNameDedupeKey(row.firstName, row.lastName);
+    if (!nameKey) return;
+
+    let studentObj =
+      byPeriodAndName.get(`${period}|${nameKey}`) || byNameOnly.get(nameKey);
+
+    if (!studentObj) {
+      const id = demoMode
+        ? generateId("stu")
+        : doc(
+            collection(
+              db,
+              "workspaces",
+              workspaceId,
+              "schoolYears",
+              yearId,
+              "students"
+            )
+          ).id;
+      studentObj = {
+        id,
+        period,
+        firstName: row.firstName || "",
+        lastName: row.lastName || "",
+        gender: row.gender || "",
+        gradeLevel: row.gradeLevel || "",
+        group: row.group || "",
+        teacherUid: ownerUid,
+        teacherName: ownerName,
+        sharedWithUids: [],
+        active: true,
+      };
+      byPeriodAndName.set(`${period}|${nameKey}`, studentObj);
+      if (!byNameOnly.has(nameKey)) byNameOnly.set(nameKey, studentObj);
+      newStudentsToCreate.push(studentObj);
+    }
+
+    resolvedRows.push({
+      student: studentObj,
+      period,
+      date: row.date || "",
+      scores: row.scores || [],
+    });
+  });
+
+  // 3. Group scores into completed activity documents by (period, exerciseId, date)
+  const activityBuckets = new Map();
+  let scoresImported = 0;
+
+  resolvedRows.forEach(({ student, period, date, scores }) => {
+    scores.forEach((sc) => {
+      const bucketKey = `${period}|${sc.exerciseId}|${date}`;
+      if (!activityBuckets.has(bucketKey)) {
+        activityBuckets.set(bucketKey, {
+          title: `${cleanPrefix} — ${sc.exerciseName} (P${period})`,
+          date: date || new Date().toISOString().slice(0, 10),
+          period,
+          exerciseId: sc.exerciseId,
+          exerciseName: sc.exerciseName,
+          unit: sc.unit || "",
+          activityType: sc.activityType === "time" ? "time" : "count",
+          selectionMode: "custom",
+          selectedGroups: [],
+          studentIds: [],
+          teacherUid: ownerUid,
+          teacherName: ownerName,
+          status: "completed",
+          results: {},
+        });
+      }
+      const bucket = activityBuckets.get(bucketKey);
+      if (!bucket.studentIds.includes(student.id)) {
+        bucket.studentIds.push(student.id);
+      }
+      bucket.results[student.id] = {
+        studentDocId: student.id,
+        firstName: student.firstName || "",
+        lastName: student.lastName || "",
+        gender: student.gender || "",
+        gradeLevel: student.gradeLevel || "",
+        group: student.group || "",
+        count: sc.count ?? null,
+        timeMs: sc.timeMs ?? null,
+        status: sc.status || "recorded",
+        note: "",
+        recordedAt: Date.now(),
+      };
+      scoresImported += 1;
+    });
+  });
+
+  const activitiesToCreate = Array.from(activityBuckets.values());
+
+  // 4. Persist students + activities
+  if (demoMode) {
+    const state = readDemoState();
+    const curStudents = state.studentsByYear?.[yearId] || [];
+    state.studentsByYear[yearId] = [
+      ...curStudents,
+      ...newStudentsToCreate.map((s) => ({ ...s, createdAt: Date.now() })),
+    ];
+    const curActs = state.activitiesByYear?.[yearId] || [];
+    const createdActs = activitiesToCreate.map((a) => ({
+      id: generateId("act"),
+      ...a,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    state.activitiesByYear[yearId] = [...createdActs, ...curActs];
+    writeDemoState(state);
+    return {
+      studentsAdded: newStudentsToCreate.length,
+      activitiesCreated: createdActs.length,
+      scoresImported,
+    };
+  }
+
+  const studentsCol = collection(
+    db,
+    "workspaces",
+    workspaceId,
+    "schoolYears",
+    yearId,
+    "students"
+  );
+  for (let i = 0; i < newStudentsToCreate.length; i += 25) {
+    const chunk = newStudentsToCreate.slice(i, i + 25);
+    const batch = writeBatch(db);
+    chunk.forEach((stu) => {
+      const { id, ...fields } = stu;
+      batch.set(doc(studentsCol, id), {
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+
+  const actsCol = collection(
+    db,
+    "workspaces",
+    workspaceId,
+    "schoolYears",
+    yearId,
+    "activities"
+  );
+  for (let i = 0; i < activitiesToCreate.length; i += 10) {
+    const chunk = activitiesToCreate.slice(i, i + 10);
+    const batch = writeBatch(db);
+    chunk.forEach((act) => {
+      batch.set(doc(actsCol), {
+        ...act,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+
+  return {
+    studentsAdded: newStudentsToCreate.length,
+    activitiesCreated: activitiesToCreate.length,
+    scoresImported,
+  };
 }

@@ -219,7 +219,21 @@ const GUIDE_SECTIONS = [
         },
       },
       {
-        title: "2. Core FitnessGram Assessments & Custom Exercises",
+        title: "2. Bulk Import Historical Scores (CSV / Spreadsheet)",
+        steps: [
+          "Under Exercises & School Years, click Import Scores CSV (or Download CSV Template) to upload past FitnessGram spreadsheets into any active or archived school year.",
+          "Menifee-Fit auto-detects multi-exercise spreadsheet columns (Curl-Ups, Push-Ups, Mile Run, PACER, etc.) or a single Score column, matches existing students by name (creating missing roster rows cleanly), and automatically discards any Student ID column for privacy.",
+        ],
+      },
+      {
+        title: "3. All-Time / Legacy School Records (Zero-PII)",
+        steps: [
+          "Have past school records from old PE binders or spreadsheets? Add them under All-Time / Legacy School Records (Exercise, Division, Score/Time, School Year, and optional non-PII note—never student names or IDs).",
+          "These anonymous records automatically appear on your school's /records board alongside current-year marks, and display a NEW RECORD! badge whenever a current student beats a legacy mark.",
+        ],
+      },
+      {
+        title: "4. Core FitnessGram Assessments & Custom Exercises",
         steps: [
           "All 6 core FitnessGram assessments come preloaded: Curl-Ups (reps), Push-Ups (reps), Mile Run (time), PACER Run (laps), Shoulder Stretch (sides 0–2), and Trunk Lift / Trunk Fit (inches).",
           "Add any custom PE exercise (such as Sit & Reach, Plank Hold, 400m Dash, or Broad Jump) by entering its Name, Default Type (Count or Timed), Unit Label, and optional Notes, then clicking + Add Exercise.",

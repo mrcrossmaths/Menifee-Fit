@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   createSchoolYear,
   updateSchoolYear,
@@ -10,12 +10,17 @@ import {
   generateId,
   getSuggestedSchoolYearLabel,
 } from "../lib/defaults";
+import { formatDuration, parseTimeInputToMs } from "../lib/formatters";
+import { getWorkspaceHistoricalRecords } from "../lib/recordsUtils";
+import HistoricalScoreImporter from "./HistoricalScoreImporter";
 
 export default function ExercisesAndYearsManager({
   workspace,
   schoolYears = [],
   activeYearId,
   onSelectYear,
+  currentTeacherUid = "",
+  currentTeacherName = "",
   demoMode = false,
 }) {
   // Add Exercise form state
@@ -36,10 +41,143 @@ export default function ExercisesAndYearsManager({
   const [newYearName, setNewYearName] = useState("");
   const [savingYear, setSavingYear] = useState(false);
 
-  const exercises =
-    Array.isArray(workspace?.exercises) && workspace.exercises.length > 0
-      ? workspace.exercises
-      : DEFAULT_EXERCISES;
+  // All-Time / Legacy School Record form state (zero-PII)
+  const [histExId, setHistExId] = useState("");
+  const [histGender, setHistGender] = useState("Overall");
+  const [histScoreInput, setHistScoreInput] = useState("");
+  const [histYearLabel, setHistYearLabel] = useState("");
+  const [histNote, setHistNote] = useState("");
+  const [savingHistRecord, setSavingHistRecord] = useState(false);
+  const [histError, setHistError] = useState("");
+  const [histSuccess, setHistSuccess] = useState("");
+
+  const exercises = useMemo(
+    () =>
+      Array.isArray(workspace?.exercises) && workspace.exercises.length > 0
+        ? workspace.exercises
+        : DEFAULT_EXERCISES,
+    [workspace?.exercises]
+  );
+
+  const selectedHistExercise = useMemo(
+    () => exercises.find((e) => e.id === histExId) || exercises[0] || null,
+    [exercises, histExId]
+  );
+
+  const historicalRecords = useMemo(
+    () =>
+      [...getWorkspaceHistoricalRecords(workspace)].sort((a, b) => {
+        const exCmp = String(a.exerciseName || "").localeCompare(
+          String(b.exerciseName || "")
+        );
+        if (exCmp !== 0) return exCmp;
+        return String(a.gender || "Overall").localeCompare(
+          String(b.gender || "Overall")
+        );
+      }),
+    [workspace]
+  );
+
+  const handleAddHistoricalRecord = async (e) => {
+    e.preventDefault();
+    setHistError("");
+    setHistSuccess("");
+    if (!workspace?.id || !selectedHistExercise) return;
+
+    const rawScore = String(histScoreInput || "").trim();
+    if (!rawScore) {
+      setHistError("Enter the historical record score or time.");
+      return;
+    }
+
+    const isTimed = selectedHistExercise.defaultType === "time";
+    let numericValue = null;
+    let display = "";
+
+    if (isTimed) {
+      const ms = parseTimeInputToMs(rawScore);
+      if (!ms || ms <= 0) {
+        setHistError('Enter a valid time in mm:ss or mm:ss.d format (for example, "5:41.2").');
+        return;
+      }
+      numericValue = ms;
+      display = formatDuration(ms);
+    } else {
+      const parsedNum = Number(rawScore.replace(/[^0-9.-]/g, ""));
+      if (!Number.isFinite(parsedNum) || parsedNum < 0) {
+        setHistError("Enter a valid numeric score (for example, 75).");
+        return;
+      }
+      numericValue = parsedNum;
+      display = selectedHistExercise.unit
+        ? `${parsedNum} ${selectedHistExercise.unit}`
+        : String(parsedNum);
+    }
+
+    const existingList = getWorkspaceHistoricalRecords(workspace);
+    if (existingList.length >= 200) {
+      setHistError("Maximum of 200 legacy school records reached. Delete an older entry first.");
+      return;
+    }
+
+    const cleanYear = String(histYearLabel || "").trim().slice(0, 32) || "Legacy";
+    const cleanNote = String(histNote || "").trim().slice(0, 60);
+
+    const nextEntry = {
+      id: generateId("hrec"),
+      exerciseId: selectedHistExercise.id,
+      exerciseName: selectedHistExercise.name,
+      activityType: isTimed ? "time" : "count",
+      unit: selectedHistExercise.unit || (isTimed ? "time" : ""),
+      gender: histGender || "Overall",
+      value: numericValue,
+      display,
+      yearLabel: cleanYear,
+      note: cleanNote,
+      createdAt: Date.now(),
+    };
+
+    setSavingHistRecord(true);
+    try {
+      await updateWorkspace(
+        workspace.id,
+        { historicalRecords: [...existingList, nextEntry] },
+        demoMode
+      );
+      setHistScoreInput("");
+      setHistYearLabel("");
+      setHistNote("");
+      setHistSuccess(
+        `Saved ${selectedHistExercise.name} (${histGender}) All-Time Record: ${display} (${cleanYear}).`
+      );
+    } catch (err) {
+      setHistError(err?.message || "Could not save legacy school record.");
+    } finally {
+      setSavingHistRecord(false);
+    }
+  };
+
+  const handleDeleteHistoricalRecord = async (rec) => {
+    if (
+      !confirm(
+        `Remove legacy record "${rec.exerciseName} (${rec.gender || "Overall"}): ${rec.display}"?`
+      )
+    ) {
+      return;
+    }
+    try {
+      const nextList = getWorkspaceHistoricalRecords(workspace).filter(
+        (item) => item.id !== rec.id
+      );
+      await updateWorkspace(
+        workspace.id,
+        { historicalRecords: nextList },
+        demoMode
+      );
+    } catch (err) {
+      alert("Could not remove legacy record: " + (err?.message || err));
+    }
+  };
 
   const handleAddExercise = async (e) => {
     e.preventDefault();
@@ -269,6 +407,199 @@ export default function ExercisesAndYearsManager({
             );
           })}
         </div>
+      </div>
+
+      {/* Bulk Import Historical Scores (CSV / Spreadsheet) */}
+      <HistoricalScoreImporter
+        workspaceId={workspace?.id}
+        schoolYears={schoolYears}
+        activeYearId={activeYearId}
+        exercises={exercises}
+        currentTeacherUid={currentTeacherUid}
+        currentTeacherName={currentTeacherName}
+        onSelectYear={onSelectYear}
+        demoMode={demoMode}
+      />
+
+      {/* All-Time / Legacy School Records (Zero-PII for /records board) */}
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              🏆 All-Time / Legacy School Records (Zero-PII)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Enter past school records from old binders or spreadsheets without needing full old rosters. These anonymous marks appear on your school&apos;s{" "}
+              <span className="font-mono">/records</span> board and automatically display a{" "}
+              <strong>NEW RECORD!</strong> badge whenever a current-year student beats them.
+            </p>
+          </div>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
+            No Student Names or IDs
+          </span>
+        </div>
+
+        <form
+          onSubmit={handleAddHistoricalRecord}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-slate-50 border border-slate-200 rounded-xl p-3.5"
+        >
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Exercise *
+            </label>
+            <select
+              value={selectedHistExercise?.id || ""}
+              onChange={(e) => {
+                setHistExId(e.target.value);
+                setHistError("");
+              }}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold bg-white"
+            >
+              {exercises.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.name} ({ex.defaultType === "time" ? "Time" : ex.unit || "Count"})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Division *
+            </label>
+            <select
+              value={histGender}
+              onChange={(e) => setHistGender(e.target.value)}
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-semibold bg-white"
+            >
+              <option value="Overall">Overall</option>
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Non-Binary">Non-Binary</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {selectedHistExercise?.defaultType === "time"
+                ? "Record Time *"
+                : "Record Score *"}
+            </label>
+            <input
+              type="text"
+              required
+              value={histScoreInput}
+              onChange={(e) => setHistScoreInput(e.target.value)}
+              placeholder={
+                selectedHistExercise?.defaultType === "time"
+                  ? "e.g., 5:41.2"
+                  : "e.g., 85"
+              }
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs font-mono bg-white"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              School Year
+            </label>
+            <input
+              type="text"
+              value={histYearLabel}
+              onChange={(e) => setHistYearLabel(e.target.value)}
+              placeholder="e.g., 2022-2023"
+              className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+            />
+          </div>
+
+          <div className="sm:col-span-3 flex gap-2 items-end">
+            <div className="flex-1 min-w-0">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Grade / Note (No Names)
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                value={histNote}
+                onChange={(e) => setHistNote(e.target.value)}
+                placeholder="e.g., 8th Grade"
+                className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-xs bg-white"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingHistRecord}
+              className="py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold text-xs shrink-0"
+            >
+              {savingHistRecord ? "Saving..." : "+ Save"}
+            </button>
+          </div>
+        </form>
+
+        {histError && (
+          <div className="text-xs bg-red-50 border border-red-200 text-red-700 rounded-xl px-3.5 py-2">
+            {histError}
+          </div>
+        )}
+        {histSuccess && (
+          <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-3.5 py-2 font-semibold">
+            ✓ {histSuccess}
+          </div>
+        )}
+
+        {historicalRecords.length === 0 ? (
+          <div className="text-xs text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-xl p-4 text-center">
+            No legacy All-Time School Records added yet. Add past records above to display them on your school&apos;s{" "}
+            <span className="font-mono">/records</span> board.
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+                  <th className="py-2 px-3">Exercise</th>
+                  <th className="py-2 px-3">Division</th>
+                  <th className="py-2 px-3">Record Mark</th>
+                  <th className="py-2 px-3">Year</th>
+                  <th className="py-2 px-3">Note</th>
+                  <th className="py-2 px-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {historicalRecords.map((rec) => (
+                  <tr key={rec.id} className="hover:bg-slate-50/60">
+                    <td className="py-2 px-3 font-bold text-slate-900">
+                      {rec.exerciseName}
+                    </td>
+                    <td className="py-2 px-3">
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
+                        {rec.gender || "Overall"}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 font-mono font-extrabold text-amber-900">
+                      {rec.display}
+                    </td>
+                    <td className="py-2 px-3 text-slate-600">
+                      {rec.yearLabel || "Legacy"}
+                    </td>
+                    <td className="py-2 px-3 text-slate-500">
+                      {rec.note || "—"}
+                    </td>
+                    <td className="py-2 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHistoricalRecord(rec)}
+                        className="text-xs text-red-600 hover:underline font-semibold"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* FitnessGram & Custom Exercises */}
