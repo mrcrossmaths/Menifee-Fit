@@ -1900,6 +1900,7 @@ export async function createActivity(
 ) {
   const payload = {
     title: String(activityPayload.title || "").trim(),
+    description: String(activityPayload.description || "").trim(),
     date: activityPayload.date,
     period: Number(activityPayload.period) || 1,
     exerciseId: activityPayload.exerciseId,
@@ -1990,6 +1991,55 @@ export async function saveActivityResults(
     {
       results,
       ...(status ? { status } : {}),
+      updatedAt: serverTimestamp(),
+    }
+  );
+}
+
+export async function updateActivityDetails(
+  workspaceId,
+  yearId,
+  activityId,
+  { title, description },
+  demoMode = false
+) {
+  const cleanTitle = String(title || "").trim();
+  const cleanDescription = String(description || "").trim();
+  if (!cleanTitle) {
+    throw new Error("Activity name cannot be empty.");
+  }
+
+  if (demoMode) {
+    const state = readDemoState();
+    state.activitiesByYear[yearId] = (
+      state.activitiesByYear[yearId] || []
+    ).map((a) =>
+      a.id === activityId
+        ? {
+            ...a,
+            title: cleanTitle,
+            description: cleanDescription,
+            updatedAt: Date.now(),
+          }
+        : a
+    );
+    writeDemoState(state);
+    return;
+  }
+
+  await updateDoc(
+    doc(
+      db,
+      "workspaces",
+      workspaceId,
+      "schoolYears",
+      yearId,
+      "activities",
+      activityId
+    ),
+    {
+      title: cleanTitle,
+      description: cleanDescription,
       updatedAt: serverTimestamp(),
     }
   );

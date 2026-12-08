@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   createActivity,
   deleteActivity,
+  updateActivityDetails,
   updateWorkspace,
 } from "../lib/dataStore";
 import {
@@ -46,6 +47,7 @@ export default function ActivitiesHub({
     exercises[0]?.defaultType || "count"
   );
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [date, setDate] = useState(() => getTodayIsoDate());
   const [selectionMode, setSelectionMode] = useState("all"); // "all" | "group" | "custom"
   const [selectedGroups, setSelectedGroups] = useState([]);
@@ -62,6 +64,12 @@ export default function ActivitiesHub({
 
   // Filter saved activities list
   const [filterExerciseId, setFilterExerciseId] = useState("ALL");
+
+  // Inline edit state for existing activity name & description
+  const [editingActivityId, setEditingActivityId] = useState(null);
+  const [editTitleDraft, setEditTitleDraft] = useState("");
+  const [editDescriptionDraft, setEditDescriptionDraft] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const periodsConfig = useMemo(() => {
     const raw = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
@@ -283,6 +291,7 @@ export default function ActivitiesHub({
         activeYear.id,
         {
           title: title.trim() || autoTitle,
+          description: description.trim(),
           date: date || getTodayIsoDate(),
           period: selectedPeriod,
           exerciseId: ex.id,
@@ -299,11 +308,50 @@ export default function ActivitiesHub({
         demoMode
       );
       setTitle("");
+      setDescription("");
       setOpenActivityId(created.id);
     } catch (err) {
       alert("Could not create activity: " + err.message);
     } finally {
       setCreating(false);
+    }
+  };
+
+  const startEditActivity = (act) => {
+    setEditingActivityId(act.id);
+    setEditTitleDraft(act.title || "");
+    setEditDescriptionDraft(act.description || "");
+  };
+
+  const cancelEditActivity = () => {
+    setEditingActivityId(null);
+    setEditTitleDraft("");
+    setEditDescriptionDraft("");
+  };
+
+  const handleSaveEditActivity = async (e, actId) => {
+    e.preventDefault();
+    if (!editTitleDraft.trim()) {
+      alert("Please enter a name for the activity.");
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateActivityDetails(
+        workspace.id,
+        activeYear.id,
+        actId,
+        {
+          title: editTitleDraft.trim(),
+          description: editDescriptionDraft.trim(),
+        },
+        demoMode
+      );
+      cancelEditActivity();
+    } catch (err) {
+      alert("Could not update activity: " + (err?.message || err));
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -553,18 +601,32 @@ export default function ActivitiesHub({
                 </div>
               </div>
 
-              {/* Activity Name */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Activity Label (Optional — auto-fills if blank)
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder={`e.g., Fall ${selectedExercise?.name || "Assessment"} — ${currentPeriodConfig.label}`}
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-                />
+              {/* Activity Name & Optional Description */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-6">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Activity Name (Optional — auto-fills if blank)
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder={`e.g., Fall ${selectedExercise?.name || "Assessment"} — ${currentPeriodConfig.label}`}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-6">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Description / Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="e.g., Track turf, windy conditions, makeup heats"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
 
               {/* Student Selection Mode */}
@@ -763,12 +825,72 @@ export default function ActivitiesHub({
                   : r.count !== null && r.count !== undefined && r.count !== "";
               }).length;
 
+              const isEditing = editingActivityId === act.id;
+
+              if (isEditing) {
+                return (
+                  <form
+                    key={act.id}
+                    onSubmit={(e) => handleSaveEditActivity(e, act.id)}
+                    className="p-4 bg-sky-50/70 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-5">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Activity Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          autoFocus
+                          value={editTitleDraft}
+                          onChange={(e) => setEditTitleDraft(e.target.value)}
+                          placeholder="Enter activity name"
+                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-7">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Description / Notes (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={editDescriptionDraft}
+                          onChange={(e) =>
+                            setEditDescriptionDraft(e.target.value)
+                          }
+                          placeholder="Add notes or description for this session"
+                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingEdit}
+                        onClick={cancelEditActivity}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingEdit}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold"
+                      >
+                        {savingEdit ? "Saving..." : "Save Changes"}
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
+
               return (
                 <div
                   key={act.id}
                   className="p-4 hover:bg-slate-50 transition flex flex-wrap items-center justify-between gap-3"
                 >
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-[17px] text-slate-900">
                         {act.title}
@@ -792,6 +914,11 @@ export default function ActivitiesHub({
                         {act.status === "completed" ? "Completed" : "In Progress"}
                       </span>
                     </div>
+                    {act.description && (
+                      <p className="text-xs text-slate-600">
+                        {act.description}
+                      </p>
+                    )}
                     <div className="text-xs text-slate-500">
                       {act.date} • {act.exerciseName}
                       {act.teacherUid || act.teacherName
@@ -809,7 +936,14 @@ export default function ActivitiesHub({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditActivity(act)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+                    >
+                      Edit
+                    </button>
                     <button
                       type="button"
                       onClick={() => setOpenActivityId(act.id)}

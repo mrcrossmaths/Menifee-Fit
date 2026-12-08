@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { saveActivityResults } from "../lib/dataStore";
+import { saveActivityResults, updateActivityDetails } from "../lib/dataStore";
 import {
   formatDuration,
   normalizeGender,
@@ -44,6 +44,45 @@ export default function ActivityRunner({
   const [sortMode, setSortMode] = useState(isTimed ? "unfinished" : "lastName");
   const [manualEditStudent, setManualEditStudent] = useState(null);
   const [manualTimeDraft, setManualTimeDraft] = useState("");
+
+  // Edit activity name & description modal
+  const [editDetailsOpen, setEditDetailsOpen] = useState(false);
+  const [editTitleDraft, setEditTitleDraft] = useState("");
+  const [editDescDraft, setEditDescDraft] = useState("");
+  const [savingDetails, setSavingDetails] = useState(false);
+
+  const openEditDetails = () => {
+    setEditTitleDraft(activity?.title || "");
+    setEditDescDraft(activity?.description || "");
+    setEditDetailsOpen(true);
+  };
+
+  const handleSaveDetails = async (e) => {
+    e.preventDefault();
+    if (!editTitleDraft.trim()) {
+      alert("Please enter a name for this activity.");
+      return;
+    }
+    setSavingDetails(true);
+    try {
+      await updateActivityDetails(
+        workspaceId,
+        yearId,
+        activity.id,
+        {
+          title: editTitleDraft.trim(),
+          description: editDescDraft.trim(),
+        },
+        demoMode
+      );
+      setEditDetailsOpen(false);
+      setSaveMessage("Details updated");
+    } catch (err) {
+      alert("Could not update activity details: " + (err?.message || err));
+    } finally {
+      setSavingDetails(false);
+    }
+  };
 
   const inputRefs = useRef({});
   const pointerStartRef = useRef(null);
@@ -534,6 +573,14 @@ export default function ActivityRunner({
             >
               {activity.title}
             </h2>
+            <button
+              type="button"
+              onClick={openEditDetails}
+              title="Edit activity name and description"
+              className="text-[11px] font-semibold text-sky-700 hover:bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5 shrink-0"
+            >
+              Edit Info
+            </button>
             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
               P{activity.period}
             </span>
@@ -586,6 +633,12 @@ export default function ActivityRunner({
             </button>
           </div>
         </div>
+
+        {activity.description && (
+          <p className="text-xs text-slate-600 leading-snug">
+            {activity.description}
+          </p>
+        )}
 
         {/* Slim Progress Bar */}
         <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
@@ -1057,6 +1110,70 @@ export default function ActivityRunner({
                 className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
               >
                 Save Time
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Activity Name & Description Modal */}
+      {editDetailsOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveDetails}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Activity Details
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Update the activity name or add notes/description for this session.
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Activity Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={editTitleDraft}
+                  onChange={(e) => setEditTitleDraft(e.target.value)}
+                  placeholder="Enter activity name"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Description / Notes (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={editDescDraft}
+                  onChange={(e) => setEditDescDraft(e.target.value)}
+                  placeholder="e.g., Track turf, windy conditions, makeup heats..."
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingDetails}
+                onClick={() => setEditDetailsOpen(false)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingDetails}
+                className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {savingDetails ? "Saving..." : "Save Details"}
               </button>
             </div>
           </form>
