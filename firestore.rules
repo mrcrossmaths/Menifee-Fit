@@ -17,11 +17,12 @@ rules_version = '2';
 //           publicRecordsEnabled (bool), publicRecordsCode (string <=40),
 //           publicRecordsHiddenTeacherUids (list <=100), themeColor (string <=32),
 //           logoDataUrl (string <=250000), exercises (list <=100),
+//           fitnessStandards (map: { levelLabels, byExercise }),
 //           historicalRecords (list <=200, zero-PII legacy school records),
 //           inviteEmailLogs (map, admin-only), createdAt (timestamp, immutable)
 //
 //   Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}
-//     Fields: label, name, archived, periods, createdAt
+//     Fields: label, name, archived, periods, fitnessTests, createdAt
 //
 //     Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}/students/{studentId}
 //       ZERO STUDENT IDs: `studentId` field is strictly forbidden on create & update.
@@ -32,8 +33,9 @@ rules_version = '2';
 //
 //     Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}/activities/{activityId}
 //       Fields: title, date, period, exerciseId, exerciseName, unit, activityType,
-//               selectionMode, selectedGroups, studentIds (internal doc IDs), teacherUid,
-//               teacherName, status, results, createdAt, updatedAt
+//               fitnessTestId, fitnessTestName, selectionMode, selectedGroups,
+//               studentIds (internal doc IDs), teacherUid, teacherName, status,
+//               results, createdAt, updatedAt
 //
 //   Subcollection: /workspaces/{workspaceId}/reportBatches/{batchId}
 //     Fields: teacher/school report batch snapshots (no studentId)
@@ -220,6 +222,22 @@ service cloud.firestore {
         (isPendingEmailInviteJoin() || isJoinCodeTeacherJoin());
     }
 
+    function isValidFitnessStandards(standards) {
+      return standards is map &&
+        standards.keys().hasOnly(['levelLabels', 'byExercise']) &&
+        (!('levelLabels' in standards) || (
+          standards.levelLabels is map &&
+          standards.levelLabels.keys().hasOnly(['exceeds', 'passing', 'needsImprovement']) &&
+          isOptionalString(standards.levelLabels, 'exceeds', 40) &&
+          isOptionalString(standards.levelLabels, 'passing', 40) &&
+          isOptionalString(standards.levelLabels, 'needsImprovement', 40)
+        )) &&
+        (!('byExercise' in standards) || (
+          standards.byExercise is map &&
+          standards.byExercise.size() <= 100
+        ));
+    }
+
     // Active teachers may only update school branding/config & their own profile entries.
     // Permission fields (ownerUid, teacherUids, suspendedUids, pendingTeacherEmails,
     // pendingTeacherNames, inviteEmailLogs, createdAt) remain strictly Super Admin only.
@@ -233,6 +251,7 @@ service cloud.firestore {
           'themeColor',
           'logoDataUrl',
           'exercises',
+          'fitnessStandards',
           'historicalRecords',
           'joinCode',
           'teacherEmails',
@@ -261,6 +280,10 @@ service cloud.firestore {
         (!('exercises' in affected) || (
           request.resource.data.exercises is list &&
           request.resource.data.exercises.size() <= 100
+        )) &&
+        (!('fitnessStandards' in affected) || (
+          'fitnessStandards' in request.resource.data &&
+          isValidFitnessStandards(request.resource.data.fitnessStandards)
         )) &&
         (!('historicalRecords' in affected) || (
           request.resource.data.historicalRecords is list &&

@@ -1,5 +1,24 @@
 import { normalizeGender } from "../lib/formatters";
 
+function LevelBadge({ level }) {
+  if (!level || !level.label || level.tier === "none") {
+    return <span className="text-slate-400">—</span>;
+  }
+  const cls =
+    level.tier === "exceeds"
+      ? "bg-indigo-100 text-indigo-900 border border-indigo-200"
+      : level.tier === "passing"
+      ? "bg-emerald-100 text-emerald-900 border border-emerald-200"
+      : "bg-amber-100 text-amber-900 border border-amber-200";
+  return (
+    <span
+      className={`inline-block font-bold px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap ${cls}`}
+    >
+      {level.label}
+    </span>
+  );
+}
+
 export default function StudentProgressCard({
   snapshot,
   schoolName = "",
@@ -11,7 +30,18 @@ export default function StudentProgressCard({
   generatedDate = "",
 }) {
   if (!snapshot) return null;
-  const { student, exerciseSummaries = [], timeline = [] } = snapshot;
+  const {
+    student,
+    testComparison = null,
+    exerciseSummaries = [],
+    timeline = [],
+  } = snapshot;
+
+  const isSingleTest = testComparison?.mode === "single_test";
+  const isMultiTest = testComparison?.mode === "multi_test";
+  const assignedTestLabel = testComparison?.tests?.length
+    ? testComparison.tests.map((t) => t.name).join(" → ")
+    : "";
 
   return (
     <article className="report-page bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5 text-slate-900">
@@ -40,6 +70,7 @@ export default function StudentProgressCard({
             </h2>
             <p className="text-xs text-slate-500">
               {workspaceName} • School Year {schoolYearLabel}
+              {assignedTestLabel ? ` • ${assignedTestLabel}` : ""}
             </p>
           </div>
         </div>
@@ -72,79 +103,190 @@ export default function StudentProgressCard({
         </div>
         <div>
           <div className="text-[10px] font-bold uppercase text-slate-400">
-            Period / Group
+            {assignedTestLabel ? "Fitness Test" : "Period / Group"}
           </div>
           <div className="font-semibold text-slate-800 mt-0.5">
-            P{student.period || "—"}
-            {student.group ? ` • ${student.group}` : ""}
+            {assignedTestLabel ? (
+              <span>{assignedTestLabel}</span>
+            ) : (
+              <>
+                P{student.period || "—"}
+                {student.group ? ` • ${student.group}` : ""}
+              </>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Exercise Progress Summary Table */}
-      <div className="space-y-2">
-        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-          FitnessGram &amp; PE Performance Summary ({schoolYearLabel})
-        </h3>
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
-                <th className="py-2 px-3">Exercise</th>
-                <th className="py-2 px-3 text-center">Tests</th>
-                <th className="py-2 px-3">First Score</th>
-                <th className="py-2 px-3">Latest Score</th>
-                <th className="py-2 px-3">Personal Best</th>
-                <th className="py-2 px-3">Growth / Change</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {exerciseSummaries.map((ex) => (
-                <tr key={ex.exerciseId}>
-                  <td className="py-2 px-3 font-bold text-slate-900">
-                    {ex.exerciseName}
-                  </td>
-                  <td className="py-2 px-3 text-center text-slate-600">
-                    {ex.attemptCount}
-                  </td>
-                  <td className="py-2 px-3 font-mono text-slate-700">
-                    <div>{ex.firstDisplay}</div>
-                    {ex.firstDate && (
-                      <div className="text-[10px] text-slate-400">
-                        {ex.firstDate}
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-2 px-3 font-mono font-bold text-slate-900">
-                    <div>{ex.latestDisplay}</div>
-                    {ex.latestDate && (
-                      <div className="text-[10px] text-slate-400 font-normal">
-                        {ex.latestDate}
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-2 px-3 font-mono font-bold text-[#0f4c81]">
-                    {ex.bestDisplay}
-                  </td>
-                  <td className="py-2 px-3">
-                    <span
-                      className={`inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] ${
-                        ex.improved === true
-                          ? "bg-emerald-100 text-emerald-800"
-                          : ex.improved === false
-                          ? "bg-amber-100 text-amber-900"
-                          : "text-slate-400"
-                      }`}
-                    >
-                      {ex.deltaDisplay}
-                    </span>
-                  </td>
+      {/* Performance Summary Table: Single Test, Multi-Test Progression, or Full-Year */}
+      {isSingleTest ? (
+        <div className="space-y-2">
+          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+            {testComparison.tests[0]?.name} Results ({schoolYearLabel})
+          </h3>
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
+                  <th className="py-2 px-3">Exercise</th>
+                  <th className="py-2 px-3">Score / Time</th>
+                  <th className="py-2 px-3">Date</th>
+                  <th className="py-2 px-3">Performance Level</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {testComparison.rows.map((row) => {
+                  const cell = row.byTest[0] || {};
+                  return (
+                    <tr key={row.exerciseId}>
+                      <td className="py-2 px-3 font-bold text-slate-900">
+                        {row.exerciseName}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-bold text-slate-900">
+                        {cell.displayScore || "—"}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">
+                        {cell.date || "—"}
+                      </td>
+                      <td className="py-2 px-3">
+                        <LevelBadge level={cell.level} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      ) : isMultiTest ? (
+        <div className="space-y-2">
+          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+            Multi-Test Progression &amp; Comparison ({schoolYearLabel})
+          </h3>
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
+                  <th className="py-2 px-3">Exercise</th>
+                  {testComparison.tests.map((t) => (
+                    <th key={t.id} className="py-2 px-3 whitespace-nowrap">
+                      {t.name}
+                    </th>
+                  ))}
+                  <th className="py-2 px-3">Progression / Diff</th>
+                  <th className="py-2 px-3">Current Level</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {testComparison.rows.map((row) => (
+                  <tr key={row.exerciseId}>
+                    <td className="py-2 px-3 font-bold text-slate-900">
+                      {row.exerciseName}
+                    </td>
+                    {row.byTest.map((cell) => (
+                      <td
+                        key={cell.testId}
+                        className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap"
+                      >
+                        <div className="font-bold">{cell.displayScore}</div>
+                        {cell.date && (
+                          <div className="text-[10px] text-slate-400 font-sans">
+                            {cell.date}
+                          </div>
+                        )}
+                      </td>
+                    ))}
+                    <td className="py-2 px-3">
+                      <span
+                        className={`inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap ${
+                          row.improved === true
+                            ? "bg-emerald-100 text-emerald-800"
+                            : row.improved === false
+                            ? "bg-amber-100 text-amber-900"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        {row.deltaDisplay}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <LevelBadge level={row.latestLevel} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+            FitnessGram &amp; PE Performance Summary ({schoolYearLabel})
+          </h3>
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
+                  <th className="py-2 px-3">Exercise</th>
+                  <th className="py-2 px-3 text-center">Tests</th>
+                  <th className="py-2 px-3">First Score</th>
+                  <th className="py-2 px-3">Latest Score</th>
+                  <th className="py-2 px-3">Personal Best</th>
+                  <th className="py-2 px-3">Growth / Change</th>
+                  <th className="py-2 px-3">Level</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {exerciseSummaries.map((ex) => (
+                  <tr key={ex.exerciseId}>
+                    <td className="py-2 px-3 font-bold text-slate-900">
+                      {ex.exerciseName}
+                    </td>
+                    <td className="py-2 px-3 text-center text-slate-600">
+                      {ex.attemptCount}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-slate-700">
+                      <div>{ex.firstDisplay}</div>
+                      {ex.firstDate && (
+                        <div className="text-[10px] text-slate-400">
+                          {ex.firstDate}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 font-mono font-bold text-slate-900">
+                      <div>{ex.latestDisplay}</div>
+                      {ex.latestDate && (
+                        <div className="text-[10px] text-slate-400 font-normal">
+                          {ex.latestDate}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 font-mono font-bold text-[#0f4c81]">
+                      {ex.bestDisplay}
+                    </td>
+                    <td className="py-2 px-3">
+                      <span
+                        className={`inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] ${
+                          ex.improved === true
+                            ? "bg-emerald-100 text-emerald-800"
+                            : ex.improved === false
+                            ? "bg-amber-100 text-amber-900"
+                            : "text-slate-400"
+                        }`}
+                      >
+                        {ex.deltaDisplay}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <LevelBadge level={ex.latestLevel} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Activity Attempt History */}
       <div className="space-y-2">
@@ -153,7 +295,7 @@ export default function StudentProgressCard({
         </h3>
         {timeline.length === 0 ? (
           <p className="text-xs text-slate-500 border border-slate-200 rounded-xl p-4 text-center">
-            No activities recorded for this student in {schoolYearLabel} yet.
+            No activities recorded for this student in this selection yet.
           </p>
         ) : (
           <div className="overflow-x-auto border border-slate-200 rounded-xl">
@@ -164,6 +306,7 @@ export default function StudentProgressCard({
                   <th className="py-1.5 px-3">Exercise</th>
                   <th className="py-1.5 px-3">Activity Session</th>
                   <th className="py-1.5 px-3 text-right">Result</th>
+                  <th className="py-1.5 px-3 text-right">Level</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -177,10 +320,14 @@ export default function StudentProgressCard({
                     </td>
                     <td className="py-1.5 px-3 text-slate-600">
                       {item.title}
+                      {item.fitnessTestName ? ` • ${item.fitnessTestName}` : ""}
                       {item.note ? ` (${item.note})` : ""}
                     </td>
                     <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                       {item.displayScore}
+                    </td>
+                    <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                      <LevelBadge level={item.level} />
                     </td>
                   </tr>
                 ))}

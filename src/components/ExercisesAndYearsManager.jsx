@@ -13,6 +13,7 @@ import {
 import { formatDuration, parseTimeInputToMs } from "../lib/formatters";
 import { getWorkspaceHistoricalRecords } from "../lib/recordsUtils";
 import HistoricalScoreImporter from "./HistoricalScoreImporter";
+import SchoolSettingsPanel from "./SchoolSettingsPanel";
 
 export default function ExercisesAndYearsManager({
   workspace,
@@ -299,8 +300,21 @@ export default function ExercisesAndYearsManager({
     }
   };
 
+  const activeYearObj = useMemo(
+    () => schoolYears.find((y) => y.id === activeYearId) || schoolYears[0] || null,
+    [schoolYears, activeYearId]
+  );
+
   return (
     <div className="space-y-6">
+      {/* School Settings: Fitness Tests & Passing/Performance Levels */}
+      <SchoolSettingsPanel
+        workspace={workspace}
+        activeYear={activeYearObj}
+        exercises={exercises}
+        demoMode={demoMode}
+      />
+
       {/* School Years (Historical Classes) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
         <div>

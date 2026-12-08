@@ -178,6 +178,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
     exerciseId,
     periodRoster,
     teacher,
+    fitnessTestId = "",
+    fitnessTestName = "",
     status = "completed",
     scoreFn,
   }) => {
@@ -198,6 +200,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
       exerciseName: ex.name,
       unit: ex.unit || "",
       activityType: ex.defaultType === "time" ? "time" : "count",
+      fitnessTestId,
+      fitnessTestName,
       selectionMode: "all",
       selectedGroups: [],
       studentIds: periodRoster.map((s) => s.id),
@@ -224,6 +228,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
         exerciseId: "curlups",
         periodRoster: pRoster,
         teacher,
+        fitnessTestId: "ft_sample_fall",
+        fitnessTestName: "Fall Fitness Test",
         scoreFn: (stu, idx) => {
           if (p === 2 && idx === 5) return { status: "absent" };
           const base = 28 + gradeBoost + ((idx * 5 + p * 3) % 21);
@@ -241,6 +247,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
         exerciseId: "curlups",
         periodRoster: pRoster,
         teacher,
+        fitnessTestId: "ft_sample_winter",
+        fitnessTestName: "Winter Fitness Test",
         scoreFn: (stu, idx) => {
           // Make Ethan Morales (P3, idx 1) score 78 reps to beat the 2023-2024 legacy record of 72!
           if (p === 3 && idx === 1) return { count: 78 };
@@ -259,6 +267,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
         exerciseId: "pushups",
         periodRoster: pRoster,
         teacher,
+        fitnessTestId: "ft_sample_fall",
+        fitnessTestName: "Fall Fitness Test",
         scoreFn: (stu, idx) => {
           const genderAdj = stu.gender === "Male" ? 4 : 0;
           return { count: 14 + Math.floor(gradeBoost / 2) + genderAdj + ((idx * 4 + p * 2) % 14) };
@@ -275,6 +285,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
         exerciseId: "mile",
         periodRoster: pRoster,
         teacher,
+        fitnessTestId: "ft_sample_fall",
+        fitnessTestName: "Fall Fitness Test",
         scoreFn: (stu, idx) => {
           if (p === 4 && idx === 4) return { status: "exempt" };
           // Faster times for higher grades; realistic middle school 6:10 to 9:15 range
@@ -294,6 +306,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
         exerciseId: "pacer",
         periodRoster: pRoster,
         teacher,
+        fitnessTestId: "ft_sample_fall",
+        fitnessTestName: "Fall Fitness Test",
         scoreFn: (stu, idx) => ({
           count: 30 + gradeBoost + ((idx * 7 + p * 4) % 28),
         }),
@@ -310,6 +324,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
           exerciseId: "trunk_lift",
           periodRoster: pRoster,
           teacher,
+          fitnessTestId: "ft_sample_fall",
+          fitnessTestName: "Fall Fitness Test",
           scoreFn: (_stu, idx) => ({ count: Math.min(9, 6 + ((idx + p) % 4)) }),
         })
       );
@@ -321,6 +337,8 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
           exerciseId: "shoulder_stretch",
           periodRoster: pRoster,
           teacher,
+          fitnessTestId: "ft_sample_fall",
+          fitnessTestName: "Fall Fitness Test",
           scoreFn: (_stu, idx) => {
             const rightPass = idx % 4 !== 3;
             const leftPass = idx % 3 !== 2;
@@ -472,6 +490,10 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
       name: `${currentYearLabel} Sample PE Classes`,
       archived: false,
       periods: buildSamplePeriods(),
+      fitnessTests: [
+        { id: "ft_sample_fall", name: "Fall Fitness Test", createdAt: Date.now() - 86400000 * 90 },
+        { id: "ft_sample_winter", name: "Winter Fitness Test", createdAt: Date.now() - 86400000 * 30 },
+      ],
     },
     prevYear: {
       label: prevYearLabel,

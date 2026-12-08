@@ -16,6 +16,8 @@ import {
   buildClassActivitySummary,
   buildStudentProgressSnapshot,
 } from "../lib/reportUtils";
+import { getResolvedFitnessStandards } from "../lib/fitnessStandards";
+import { downloadStudentReportsZip } from "../lib/batchZipPdf";
 import {
   getSchoolTeachers,
   getStudentOwnerUid,
@@ -63,12 +65,15 @@ export default function ReportsView({
   const [selectedSummaryExerciseId, setSelectedSummaryExerciseId] = useState("");
 
   // Individual & Batch Progress Reports state
-  const [reportScope, setReportScope] = useState("full_year"); // "full_year" | "exercise"
+  const [reportScope, setReportScope] = useState("fitness_tests"); // "fitness_tests" | "full_year" | "exercise"
+  const [selectedFitnessTestIds, setSelectedFitnessTestIds] = useState([]);
   const [reportExerciseId, setReportExerciseId] = useState("");
   const [batchSelectedIds, setBatchSelectedIds] = useState([]);
   const [previewStudentId, setPreviewStudentId] = useState("");
   const [activeInlineBatch, setActiveInlineBatch] = useState(null);
   const [creatingLink, setCreatingLink] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
+  const [zipFeedback, setZipFeedback] = useState("");
   const [latestGeneratedLink, setLatestGeneratedLink] = useState(null);
   const [savedBatches, setSavedBatches] = useState([]);
 
@@ -87,6 +92,35 @@ export default function ReportsView({
 
   const brandColor = workspace?.themeColor || "#0f4c81";
   const logoDataUrl = workspace?.logoDataUrl || "";
+  const schoolStandards = useMemo(
+    () => getResolvedFitnessStandards(workspace),
+    [workspace]
+  );
+
+  const fitnessTests = useMemo(
+    () => (Array.isArray(activeYear?.fitnessTests) ? activeYear.fitnessTests : []),
+    [activeYear?.fitnessTests]
+  );
+
+  // Default selected Fitness Tests to all configured tests in the active school year
+  useEffect(() => {
+    setSelectedFitnessTestIds((prev) => {
+      const valid = prev.filter((id) => fitnessTests.some((t) => t.id === id));
+      if (valid.length > 0) return valid;
+      if (fitnessTests.length > 0) return [fitnessTests[0].id];
+      return [];
+    });
+  }, [fitnessTests]);
+
+  const effectiveReportScope =
+    reportScope === "fitness_tests" && fitnessTests.length === 0
+      ? "full_year"
+      : reportScope;
+
+  const selectedTestsOrdered = useMemo(
+    () => fitnessTests.filter((t) => selectedFitnessTestIds.includes(t.id)),
+    [fitnessTests, selectedFitnessTestIds]
+  );
 
   const schoolTeachers = useMemo(
     () => getSchoolTeachers(workspace),
@@ -578,10 +612,20 @@ export default function ReportsView({
       student: previewStudent,
       activities,
       exercises,
-      scope: reportScope,
+      scope: effectiveReportScope,
       exerciseIdFilter: reportExerciseId,
+      selectedTests: selectedTestsOrdered,
+      standards: schoolStandards,
     });
-  }, [previewStudent, activities, exercises, reportScope, reportExerciseId]);
+  }, [
+    previewStudent,
+    activities,
+    exercises,
+    effectiveReportScope,
+    reportExerciseId,
+    selectedTestsOrdered,
+    schoolStandards,
+  ]);
 
   if (!activeYear) {
     return (
@@ -606,11 +650,33 @@ export default function ReportsView({
     periodFilter === "ALL" ? "All Periods (1–6)" : `Period ${periodFilter}`;
 
   const buildReportTitle = () => {
-    if (reportScope === "exercise") {
+    if (effectiveReportScope === "fitness_tests" && selectedTestsOrdered.length > 0) {
+      if (selectedTestsOrdered.length === 1) {
+        return `${selectedTestsOrdered[0].name} Report`;
+      }
+      return `Fitness Test Progression (${selectedTestsOrdered
+        .map((t) => t.name)
+        .join(" vs. ")})`;
+    }
+    if (effectiveReportScope === "exercise") {
       const ex = exercises.find((e) => e.id === reportExerciseId);
       return `${ex?.name || "Activity"} Progress Report`;
     }
     return "Full-Year FitnessGram Progress Report";
+  };
+
+  const buildZipTestSlug = () => {
+    if (effectiveReportScope === "fitness_tests" && selectedTestsOrdered.length > 0) {
+      if (selectedTestsOrdered.length === 1) {
+        return selectedTestsOrdered[0].name;
+      }
+      return selectedTestsOrdered.map((t) => t.name).join("_vs_");
+    }
+    if (effectiveReportScope === "exercise") {
+      const ex = exercises.find((e) => e.id === reportExerciseId);
+      return ex?.name || "Activity_Report";
+    }
+    return "Full_Year_Fitness_Report";
   };
 
   const buildBatchPayloadForStudents = (targetStudents) => {
@@ -619,14 +685,20 @@ export default function ReportsView({
         student: stu,
         activities,
         exercises,
-        scope: reportScope,
+        scope: effectiveReportScope,
         exerciseIdFilter: reportExerciseId,
+        selectedTests: selectedTestsOrdered,
+        standards: schoolStandards,
       })
     );
     return {
       reportTitle: buildReportTitle(),
-      scope: reportScope,
-      exerciseId: reportScope === "exercise" ? reportExerciseId : "",
+      scope: effectiveReportScope,
+      exerciseId: effectiveReportScope === "exercise" ? reportExerciseId : "",
+      fitnessTestIds:
+        effectiveReportScope === "fitness_tests"
+          ? selectedTestsOrdered.map((t) => t.id)
+          : [],
       schoolName: workspace?.schoolName || "Menifee-Fit PE",
       workspaceName: workspace?.name || "",
       logoDataUrl,
@@ -638,6 +710,41 @@ export default function ReportsView({
       createdByEmail: user?.email || "",
       snapshots,
     };
+  };
+
+  const handleToggleFitnessTest = (testId) => {
+    setSelectedFitnessTestIds((prev) => {
+      if (prev.includes(testId)) {
+        if (prev.length === 1) return prev; // Keep at least 1 test checked
+        return prev.filter((id) => id !== testId);
+      }
+      return [...prev, testId];
+    });
+  };
+
+  const handleDownloadZipBatch = async (targetList) => {
+    if (!targetList || targetList.length === 0) {
+      alert("Select at least one student first (or click Select ALL).");
+      return;
+    }
+    setExportingZip(true);
+    setZipFeedback("");
+    try {
+      const payload = buildBatchPayloadForStudents(targetList);
+      const res = await downloadStudentReportsZip({
+        batchPayload: payload,
+        testSlug: buildZipTestSlug(),
+      });
+      setZipFeedback(
+        `Downloaded ${res.zipFilename} with ${res.fileCount} individual student PDF report${
+          res.fileCount === 1 ? "" : "s"
+        } (each named LastName_FirstName_-_Test.pdf for easy emailing).`
+      );
+    } catch (err) {
+      alert("Could not generate ZIP of student PDFs: " + (err?.message || err));
+    } finally {
+      setExportingZip(false);
+    }
   };
 
   const selectedBatchStudents = filteredStudents.filter((s) =>
@@ -1293,12 +1400,23 @@ export default function ReportsView({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Progress Report Scope
                   </label>
-                  <div className="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+                  <div className="inline-flex flex-wrap bg-slate-100 p-1 rounded-xl gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setReportScope("fitness_tests")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                        effectiveReportScope === "fitness_tests"
+                          ? "bg-white text-[#0f4c81] shadow-xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      📋 By Fitness Test(s)
+                    </button>
                     <button
                       type="button"
                       onClick={() => setReportScope("full_year")}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                        reportScope === "full_year"
+                        effectiveReportScope === "full_year"
                           ? "bg-white text-[#0f4c81] shadow-xs"
                           : "text-slate-600"
                       }`}
@@ -1309,7 +1427,7 @@ export default function ReportsView({
                       type="button"
                       onClick={() => setReportScope("exercise")}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                        reportScope === "exercise"
+                        effectiveReportScope === "exercise"
                           ? "bg-white text-[#0f4c81] shadow-xs"
                           : "text-slate-600"
                       }`}
@@ -1319,7 +1437,7 @@ export default function ReportsView({
                   </div>
                 </div>
 
-                {reportScope === "exercise" && (
+                {effectiveReportScope === "exercise" && (
                   <div className="min-w-[200px]">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Exercise
@@ -1343,11 +1461,21 @@ export default function ReportsView({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={exportingZip || selectedBatchStudents.length === 0}
+                  onClick={() => handleDownloadZipBatch(selectedBatchStudents)}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-40 text-white text-xs font-bold shadow-xs"
+                >
+                  {exportingZip
+                    ? "Building ZIP..."
+                    : `📦 Download ZIP of Student PDFs (${selectedBatchStudents.length})`}
+                </button>
+                <button
+                  type="button"
                   disabled={selectedBatchStudents.length === 0}
                   onClick={() => handleOpenBatchPrintView(selectedBatchStudents)}
                   className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-xs font-bold"
                 >
-                  Print / Save PDF ({selectedBatchStudents.length} Selected)
+                  Print / Save PDF ({selectedBatchStudents.length})
                 </button>
                 <button
                   type="button"
@@ -1359,10 +1487,91 @@ export default function ReportsView({
                 >
                   {creatingLink
                     ? "Creating Link..."
-                    : `Create Shareable Link & Email (${selectedBatchStudents.length})`}
+                    : `Shareable Link (${selectedBatchStudents.length})`}
                 </button>
               </div>
             </div>
+
+            {/* Fitness Test Multi-Select Picker (1 Test = Test Report, 2+ Tests = Progression Comparison) */}
+            {reportScope === "fitness_tests" && (
+              <div className="bg-violet-50/70 border border-violet-200 rounded-xl p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-violet-950">
+                      Select 1 Fitness Test (Single Report) or 2+ Tests (Progression &amp; Differences)
+                    </div>
+                    <p className="text-[11px] text-violet-900/80">
+                      {fitnessTests.length === 0
+                        ? "No Fitness Tests configured yet—create them under School Settings & Years (or inside Activities → + New Activity → + New Test)."
+                        : selectedTestsOrdered.length === 1
+                        ? `Single-Test Report: showing all activities assigned to "${selectedTestsOrdered[0].name}" with your school's Passing / Performance levels.`
+                        : `Multi-Test Progression Report: comparing ${selectedTestsOrdered
+                            .map((t) => t.name)
+                            .join(" → ")} side-by-side with score differences & progression.`}
+                    </p>
+                  </div>
+                  {fitnessTests.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedFitnessTestIds(fitnessTests.map((t) => t.id))
+                      }
+                      className="text-xs font-bold text-violet-800 hover:underline shrink-0"
+                    >
+                      Select All ({fitnessTests.length})
+                    </button>
+                  )}
+                </div>
+
+                {fitnessTests.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {fitnessTests.map((ft) => {
+                      const checked = selectedFitnessTestIds.includes(ft.id);
+                      const actCount = activities.filter(
+                        (a) => a.fitnessTestId === ft.id
+                      ).length;
+                      return (
+                        <button
+                          key={ft.id}
+                          type="button"
+                          onClick={() => handleToggleFitnessTest(ft.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 ${
+                            checked
+                              ? "bg-violet-700 border-violet-800 text-white shadow-xs"
+                              : "bg-white border-violet-300 text-violet-900 hover:bg-violet-100"
+                          }`}
+                        >
+                          <span>{checked ? "☑" : "☐"}</span>
+                          <span>{ft.name}</span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                              checked
+                                ? "bg-white/20 text-white"
+                                : "bg-violet-100 text-violet-800"
+                            }`}
+                          >
+                            {actCount} act
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {zipFeedback && (
+              <div className="bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
+                <span>✓ {zipFeedback}</span>
+                <button
+                  type="button"
+                  onClick={() => setZipFeedback("")}
+                  className="text-indigo-800 hover:underline font-bold"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             {/* Latest Generated Shareable Link Banner */}
             {latestGeneratedLink && (

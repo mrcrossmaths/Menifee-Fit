@@ -3,6 +3,7 @@ import {
   createActivity,
   deleteActivity,
   updateActivity,
+  updateSchoolYear,
   updateWorkspace,
 } from "../lib/dataStore";
 import {
@@ -68,6 +69,10 @@ export default function ActivitiesHub({
   );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [fitnessTestId, setFitnessTestId] = useState("");
+  const [showAddTest, setShowAddTest] = useState(false);
+  const [newTestName, setNewTestName] = useState("");
+  const [savingNewTest, setSavingNewTest] = useState(false);
   const [date, setDate] = useState(() => getTodayIsoDate());
   const [selectionMode, setSelectionMode] = useState("all"); // "all" | "group" | "custom"
   const [selectedGroups, setSelectedGroups] = useState([]);
@@ -84,6 +89,12 @@ export default function ActivitiesHub({
 
   // Filter saved activities list
   const [filterExerciseId, setFilterExerciseId] = useState("ALL");
+  const [filterTestId, setFilterTestId] = useState("ALL");
+
+  const fitnessTests = useMemo(
+    () => (Array.isArray(activeYear?.fitnessTests) ? activeYear.fitnessTests : []),
+    [activeYear?.fitnessTests]
+  );
 
   // Full activity editing state (reuses the Activity Creator form)
   const [editingActivity, setEditingActivity] = useState(null);
@@ -195,9 +206,14 @@ export default function ActivitiesHub({
       if (filterExerciseId !== "ALL" && a.exerciseId !== filterExerciseId) {
         return false;
       }
+      if (filterTestId === "__ONEOFF__") {
+        if (a.fitnessTestId) return false;
+      } else if (filterTestId !== "ALL") {
+        if (a.fitnessTestId !== filterTestId) return false;
+      }
       return true;
     });
-  }, [scopedActivities, selectedPeriod, filterExerciseId]);
+  }, [scopedActivities, selectedPeriod, filterExerciseId, filterTestId]);
 
   const openActivity = useMemo(
     () => (activities || []).find((a) => a.id === openActivityId) || null,
@@ -228,6 +244,7 @@ export default function ActivitiesHub({
     setActivityType(firstEx?.defaultType === "time" ? "time" : "count");
     setTitle("");
     setDescription("");
+    setFitnessTestId("");
     setDate(getTodayIsoDate());
     setSelectionMode("all");
     setSelectedGroups([]);
@@ -247,6 +264,7 @@ export default function ActivitiesHub({
     setActivityType(act.activityType === "time" ? "time" : "count");
     setTitle(act.title || "");
     setDescription(act.description || "");
+    setFitnessTestId(act.fitnessTestId || "");
     setDate(act.date || getTodayIsoDate());
     setSelectionMode(act.selectionMode || "all");
     setSelectedGroups(
@@ -347,6 +365,42 @@ export default function ActivitiesHub({
     }
   };
 
+  const handleQuickAddTest = async (e) => {
+    e.preventDefault();
+    const clean = newTestName.trim().slice(0, 80);
+    if (!clean || !workspace?.id || !activeYear?.id) return;
+    setSavingNewTest(true);
+    try {
+      const existing = fitnessTests.find(
+        (t) => t.name.trim().toLowerCase() === clean.toLowerCase()
+      );
+      if (existing) {
+        setFitnessTestId(existing.id);
+        setNewTestName("");
+        setShowAddTest(false);
+        return;
+      }
+      const createdTest = {
+        id: generateId("ft"),
+        name: clean,
+        createdAt: Date.now(),
+      };
+      await updateSchoolYear(
+        workspace.id,
+        activeYear.id,
+        { fitnessTests: [...fitnessTests, createdTest] },
+        demoMode
+      );
+      setFitnessTestId(createdTest.id);
+      setNewTestName("");
+      setShowAddTest(false);
+    } catch (err) {
+      alert("Could not add Fitness Test: " + (err?.message || err));
+    } finally {
+      setSavingNewTest(false);
+    }
+  };
+
   const handleSubmitActivity = async (e) => {
     e.preventDefault();
     if (activePeriodStudents.length === 0) {
@@ -379,6 +433,9 @@ export default function ActivitiesHub({
       const finalTitle = title.trim() || autoTitle;
       const finalUnit =
         effectiveActivityType === "time" ? "time" : ex.unit || "reps";
+      const matchedTest = fitnessTests.find((t) => t.id === fitnessTestId);
+      const finalTestId = matchedTest ? matchedTest.id : "";
+      const finalTestName = matchedTest ? matchedTest.name : "";
 
       if (editingActivity) {
         const returnId = returnToRunnerId;
@@ -394,6 +451,8 @@ export default function ActivitiesHub({
             exerciseName: ex.name,
             unit: finalUnit,
             activityType: effectiveActivityType,
+            fitnessTestId: finalTestId,
+            fitnessTestName: finalTestName,
             selectionMode,
             selectedGroups: selectionMode === "group" ? selectedGroups : [],
             studentIds: resolvedStudentIds,
@@ -447,6 +506,8 @@ export default function ActivitiesHub({
           exerciseName: ex.name,
           unit: finalUnit,
           activityType: effectiveActivityType,
+          fitnessTestId: finalTestId,
+          fitnessTestName: finalTestName,
           selectionMode,
           selectedGroups: selectionMode === "group" ? selectedGroups : [],
           studentIds: resolvedStudentIds,
@@ -775,9 +836,62 @@ export default function ActivitiesHub({
                 </div>
               </div>
 
-              {/* Activity Name & Optional Description */}
+              {/* Activity Name, Fitness Test Assignment & Description */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-6">
+                <div className="sm:col-span-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Assign to Fitness Test
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddTest((v) => !v)}
+                      className="text-[11px] font-semibold text-sky-700 hover:underline"
+                    >
+                      {showAddTest ? "Cancel" : "+ New Test"}
+                    </button>
+                  </div>
+                  {showAddTest ? (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={newTestName}
+                        onChange={(e) => setNewTestName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleQuickAddTest(e);
+                          }
+                        }}
+                        placeholder="e.g., Spring Fitness Test"
+                        className="flex-1 min-w-0 border border-sky-300 rounded-xl px-2.5 py-2 text-xs bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={savingNewTest || !newTestName.trim()}
+                        onClick={handleQuickAddTest}
+                        className="px-2.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold shrink-0"
+                      >
+                        {savingNewTest ? "..." : "Add"}
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      aria-label="Assign to Fitness Test"
+                      value={fitnessTestId}
+                      onChange={(e) => setFitnessTestId(e.target.value)}
+                      className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white font-medium"
+                    >
+                      <option value="">None (1-Off Activity)</option>
+                      {fitnessTests.map((ft) => (
+                        <option key={ft.id} value={ft.id}>
+                          {ft.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="sm:col-span-4">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Activity Name (Optional — auto-fills if blank)
                   </label>
@@ -789,7 +903,7 @@ export default function ActivitiesHub({
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
                   />
                 </div>
-                <div className="sm:col-span-6">
+                <div className="sm:col-span-4">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Description / Notes (Optional)
                   </label>
@@ -981,18 +1095,34 @@ export default function ActivitiesHub({
           <h3 className="text-sm font-bold text-slate-900">
             {currentPeriodConfig.label} Activities ({periodActivities.length})
           </h3>
-          <select
-            value={filterExerciseId}
-            onChange={(e) => setFilterExerciseId(e.target.value)}
-            className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
-          >
-            <option value="ALL">All Exercises</option>
-            {exercises.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.name}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter by Fitness Test"
+              value={filterTestId}
+              onChange={(e) => setFilterTestId(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-medium"
+            >
+              <option value="ALL">All Fitness Tests &amp; 1-Offs</option>
+              <option value="__ONEOFF__">1-Off Activities Only</option>
+              {fitnessTests.map((ft) => (
+                <option key={ft.id} value={ft.id}>
+                  📋 {ft.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={filterExerciseId}
+              onChange={(e) => setFilterExerciseId(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+            >
+              <option value="ALL">All Exercises</option>
+              {exercises.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         {periodActivities.length === 0 ? (
@@ -1038,6 +1168,19 @@ export default function ActivitiesHub({
                       >
                         {act.status === "completed" ? "Completed" : "In Progress"}
                       </span>
+                      {act.fitnessTestId ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-900">
+                          📋{" "}
+                          {fitnessTests.find((ft) => ft.id === act.fitnessTestId)
+                            ?.name ||
+                            act.fitnessTestName ||
+                            "Fitness Test"}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          1-Off
+                        </span>
+                      )}
                     </div>
                     {act.description && (
                       <p className="text-xs text-slate-600">

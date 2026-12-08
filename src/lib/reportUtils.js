@@ -1,19 +1,66 @@
-import { formatDuration } from "./formatters";
+import { formatDuration, formatScoreValue } from "./formatters";
+import {
+  DEFAULT_FITNESS_STANDARDS,
+  evaluatePerformanceLevel,
+} from "./fitnessStandards";
+
+function computeDelta(firstEntry, latestEntry, isTimed, unit = "") {
+  if (!firstEntry || !latestEntry) {
+    return { deltaDisplay: "—", improved: null };
+  }
+  if (isTimed) {
+    if (!(firstEntry.timeMs > 0) || !(latestEntry.timeMs > 0)) {
+      return { deltaDisplay: "—", improved: null };
+    }
+    const diffMs = latestEntry.timeMs - firstEntry.timeMs; // negative = faster
+    const absSec = Math.abs(diffMs) / 1000;
+    if (Math.abs(diffMs) < 100) {
+      return { deltaDisplay: "No change", improved: null };
+    }
+    if (diffMs < 0) {
+      return { deltaDisplay: `-${absSec.toFixed(1)}s faster`, improved: true };
+    }
+    return { deltaDisplay: `+${absSec.toFixed(1)}s`, improved: false };
+  }
+  if (firstEntry.count === null || latestEntry.count === null) {
+    return { deltaDisplay: "—", improved: null };
+  }
+  const diff = Number((latestEntry.count - firstEntry.count).toFixed(2));
+  if (diff === 0) {
+    return { deltaDisplay: "No change", improved: null };
+  }
+  const cleanUnit =
+    unit && !String(unit).includes("R/L") && !String(unit).includes("1-9")
+      ? ` ${unit}`
+      : "";
+  if (diff > 0) {
+    return { deltaDisplay: `+${diff}${cleanUnit}`, improved: true };
+  }
+  return { deltaDisplay: `${diff}${cleanUnit}`, improved: false };
+}
 
 /**
- * Computes a complete year snapshot (or single-exercise snapshot) for a single student
- * from all activities in the school year.
+ * Computes a complete year snapshot, single-exercise snapshot, OR single/multi Fitness Test
+ * progression snapshot for a single student — including school performance level badges.
  */
 export function buildStudentProgressSnapshot({
   student,
   activities = [],
   exercises = [],
-  scope = "full_year", // "full_year" | "exercise"
+  scope = "full_year", // "fitness_tests" | "full_year" | "exercise"
   exerciseIdFilter = "",
+  selectedTests = [], // ordered [{ id, name }] when scope === "fitness_tests"
+  standards = DEFAULT_FITNESS_STANDARDS,
 }) {
   const chronologicalActivities = [...(activities || [])].sort((a, b) =>
     String(a.date || "").localeCompare(String(b.date || ""))
   );
+
+  const selectedTestIdSet = new Set(
+    (selectedTests || []).map((t) => t.id).filter(Boolean)
+  );
+  const isFitnessTestsScope =
+    scope === "fitness_tests" && selectedTestIdSet.size > 0;
 
   const relevantExercises =
     scope === "exercise" && exerciseIdFilter
@@ -22,12 +69,26 @@ export function buildStudentProgressSnapshot({
 
   // Map exerciseId -> list of attempts for this student
   const attemptsByExercise = {};
+  // Map exerciseId -> testId -> latest recorded/status entry in that test
+  const attemptsByExerciseAndTest = {};
+  const exercisesPresentInSelectedTests = new Set();
   const timeline = [];
 
   chronologicalActivities.forEach((act) => {
-    if (scope === "exercise" && exerciseIdFilter && act.exerciseId !== exerciseIdFilter) {
+    if (
+      scope === "exercise" &&
+      exerciseIdFilter &&
+      act.exerciseId !== exerciseIdFilter
+    ) {
       return;
     }
+    if (isFitnessTestsScope) {
+      if (!act.fitnessTestId || !selectedTestIdSet.has(act.fitnessTestId)) {
+        return;
+      }
+      exercisesPresentInSelectedTests.add(act.exerciseId);
+    }
+
     const res = act.results?.[student.id];
     if (!res) return;
 
@@ -42,10 +103,23 @@ export function buildStudentProgressSnapshot({
       return;
     }
 
+    const displayScore = formatScoreValue(res, act.activityType, act.unit || "");
+    const level = evaluatePerformanceLevel({
+      exerciseId: act.exerciseId,
+      activityType: act.activityType,
+      gender: student.gender || res.gender || "",
+      count: isRecorded && !isTimed ? Number(res.count) : null,
+      timeMs: isRecorded && isTimed ? Number(res.timeMs) : null,
+      status: res.status || "recorded",
+      standards,
+    });
+
     const entry = {
       activityId: act.id,
       date: act.date || "",
       title: act.title || act.exerciseName || "",
+      fitnessTestId: act.fitnessTestId || "",
+      fitnessTestName: act.fitnessTestName || "",
       exerciseId: act.exerciseId,
       exerciseName: act.exerciseName || "",
       activityType: act.activityType,
@@ -53,18 +127,25 @@ export function buildStudentProgressSnapshot({
       status: res.status || "recorded",
       count: isRecorded && !isTimed ? Number(res.count) : null,
       timeMs: isRecorded && isTimed ? Number(res.timeMs) : null,
+      rightPass: res.rightPass,
+      leftPass: res.leftPass,
       note: res.note || "",
-      displayScore:
-        res.status === "absent"
-          ? "Absent"
-          : res.status === "exempt"
-          ? "Exempt"
-          : isTimed
-          ? formatDuration(res.timeMs)
-          : `${res.count}${act.unit ? ` ${act.unit}` : ""}`,
+      displayScore,
+      level,
     };
 
     timeline.push(entry);
+
+    if (isFitnessTestsScope && act.fitnessTestId) {
+      if (!attemptsByExerciseAndTest[act.exerciseId]) {
+        attemptsByExerciseAndTest[act.exerciseId] = {};
+      }
+      // Keep the latest recorded score for that exercise within that test (or status if none recorded)
+      const prev = attemptsByExerciseAndTest[act.exerciseId][act.fitnessTestId];
+      if (!prev || isRecorded || prev.status !== "recorded") {
+        attemptsByExerciseAndTest[act.exerciseId][act.fitnessTestId] = entry;
+      }
+    }
 
     if (isRecorded) {
       if (!attemptsByExercise[act.exerciseId]) {
@@ -74,8 +155,13 @@ export function buildStudentProgressSnapshot({
     }
   });
 
-  // Include any exercise that appears in attempts even if custom exercise was later deleted
-  const exerciseList = [...relevantExercises];
+  // Include any exercise that appears in attempts or selected tests even if custom exercise was deleted
+  let exerciseList = [...relevantExercises];
+  if (isFitnessTestsScope && exercisesPresentInSelectedTests.size > 0) {
+    exerciseList = exerciseList.filter((ex) =>
+      exercisesPresentInSelectedTests.has(ex.id)
+    );
+  }
   Object.entries(attemptsByExercise).forEach(([exId, list]) => {
     if (!exerciseList.some((e) => e.id === exId) && list.length > 0) {
       exerciseList.push({
@@ -103,6 +189,7 @@ export function buildStudentProgressSnapshot({
         firstDate: "",
         latestDisplay: "—",
         latestDate: "",
+        latestLevel: { tier: "none", label: "", tone: "slate" },
         bestDisplay: "—",
         deltaDisplay: "—",
         improved: null,
@@ -122,36 +209,10 @@ export function buildStudentProgressSnapshot({
       }
     });
 
-    let deltaDisplay = "—";
-    let improved = null;
-    if (list.length >= 2) {
-      if (isTimed) {
-        const diffMs = latest.timeMs - first.timeMs; // negative = faster (improved)
-        const absSec = Math.abs(diffMs) / 1000;
-        if (Math.abs(diffMs) < 100) {
-          deltaDisplay = "No change";
-          improved = null;
-        } else if (diffMs < 0) {
-          deltaDisplay = `-${absSec.toFixed(1)}s faster`;
-          improved = true;
-        } else {
-          deltaDisplay = `+${absSec.toFixed(1)}s`;
-          improved = false;
-        }
-      } else {
-        const diff = Number((latest.count - first.count).toFixed(2));
-        if (diff === 0) {
-          deltaDisplay = "No change";
-          improved = null;
-        } else if (diff > 0) {
-          deltaDisplay = `+${diff}${ex.unit ? ` ${ex.unit}` : ""}`;
-          improved = true;
-        } else {
-          deltaDisplay = `${diff}${ex.unit ? ` ${ex.unit}` : ""}`;
-          improved = false;
-        }
-      }
-    }
+    const { deltaDisplay, improved } =
+      list.length >= 2
+        ? computeDelta(first, latest, isTimed, ex.unit || "")
+        : { deltaDisplay: "—", improved: null };
 
     return {
       exerciseId: ex.id,
@@ -163,6 +224,7 @@ export function buildStudentProgressSnapshot({
       firstDate: first.date,
       latestDisplay: latest.displayScore,
       latestDate: latest.date,
+      latestLevel: latest.level || { tier: "none", label: "", tone: "slate" },
       bestDisplay: best.displayScore,
       deltaDisplay,
       improved,
@@ -176,6 +238,75 @@ export function buildStudentProgressSnapshot({
     };
   });
 
+  // Build Fitness Test comparison matrix when reporting by 1 or more Fitness Tests
+  let testComparison = null;
+  if (isFitnessTestsScope) {
+    const orderedTests = selectedTests.map((t) => ({ id: t.id, name: t.name }));
+    const rows = exerciseList.map((ex) => {
+      const exMap = attemptsByExerciseAndTest[ex.id] || {};
+      const isTimed = ex.defaultType === "time";
+      const byTest = orderedTests.map((t) => {
+        const hit = exMap[t.id] || null;
+        return {
+          testId: t.id,
+          testName: t.name,
+          displayScore: hit ? hit.displayScore : "—",
+          date: hit?.date || "",
+          status: hit?.status || "",
+          count: hit?.count ?? null,
+          timeMs: hit?.timeMs ?? null,
+          note: hit?.note || "",
+          level: hit?.level || { tier: "none", label: "", tone: "slate" },
+        };
+      });
+
+      const recordedCells = byTest.filter(
+        (c) =>
+          c.status === "recorded" &&
+          (isTimed ? c.timeMs > 0 : c.count !== null && c.count !== undefined)
+      );
+      const firstRec = recordedCells[0] || null;
+      const latestRec =
+        recordedCells.length > 0
+          ? recordedCells[recordedCells.length - 1]
+          : null;
+
+      let bestRec = firstRec;
+      recordedCells.forEach((c) => {
+        if (!bestRec) {
+          bestRec = c;
+          return;
+        }
+        if (isTimed ? c.timeMs < bestRec.timeMs : c.count > bestRec.count) {
+          bestRec = c;
+        }
+      });
+
+      const { deltaDisplay, improved } =
+        recordedCells.length >= 2
+          ? computeDelta(firstRec, latestRec, isTimed, ex.unit || "")
+          : { deltaDisplay: "—", improved: null };
+
+      return {
+        exerciseId: ex.id,
+        exerciseName: ex.name,
+        activityType: isTimed ? "time" : "count",
+        unit: ex.unit || "",
+        byTest,
+        bestDisplay: bestRec ? bestRec.displayScore : "—",
+        latestLevel: latestRec?.level || { tier: "none", label: "", tone: "slate" },
+        deltaDisplay,
+        improved,
+      };
+    });
+
+    testComparison = {
+      mode: orderedTests.length === 1 ? "single_test" : "multi_test",
+      tests: orderedTests,
+      rows,
+    };
+  }
+
   return {
     student: {
       id: student.id,
@@ -186,6 +317,7 @@ export function buildStudentProgressSnapshot({
       period: student.period,
       group: student.group || "",
     },
+    testComparison,
     exerciseSummaries,
     timeline: [...timeline].reverse(), // most recent first for reading
   };

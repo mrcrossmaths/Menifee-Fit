@@ -1640,7 +1640,7 @@ export default function App() {
         { id: "activities", label: "Activities & Timer" },
         { id: "rosters", label: "Rosters (Periods 1–6)" },
         { id: "records", label: "🏆 School Records" },
-        { id: "setup", label: "Exercises & School Years" },
+        { id: "setup", label: "School Settings & Years" },
         { id: "reports", label: "Reports & Progress" },
         ...(isSuperAdmin ? [{ id: "admin", label: "Super Admin" }] : []),
       ];
