@@ -307,10 +307,10 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
           title: `Fall Trunk Lift — Period ${p}`,
           date: `${currentStartYear}-10-29`,
           period: p,
-          exerciseId: "trunklift",
+          exerciseId: "trunk_lift",
           periodRoster: pRoster,
           teacher,
-          scoreFn: (_stu, idx) => ({ count: 8 + ((idx + p) % 5) }),
+          scoreFn: (_stu, idx) => ({ count: Math.min(9, 6 + ((idx + p) % 4)) }),
         })
       );
       activeActivities.push(
@@ -318,16 +318,16 @@ export function buildSampleTestSchoolDataset({ adminUid = "demo-admin" } = {}) {
           title: `Fall Shoulder Stretch — Period ${p}`,
           date: `${currentStartYear}-10-30`,
           period: p,
-          exerciseId: "shoulderstretch",
+          exerciseId: "shoulder_stretch",
           periodRoster: pRoster,
           teacher,
           scoreFn: (_stu, idx) => {
-            const leftPass = idx % 4 !== 3;
-            const rightPass = idx % 3 !== 2;
+            const rightPass = idx % 4 !== 3;
+            const leftPass = idx % 3 !== 2;
             return {
-              count: (leftPass ? 1 : 0) + (rightPass ? 1 : 0),
-              leftPass,
+              count: (rightPass ? 1 : 0) + (leftPass ? 1 : 0),
               rightPass,
+              leftPass,
             };
           },
         })

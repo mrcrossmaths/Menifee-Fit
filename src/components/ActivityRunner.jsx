@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { saveActivityResults, updateActivityDetails } from "../lib/dataStore";
+import { saveActivityResults } from "../lib/dataStore";
 import {
   formatDuration,
   normalizeGender,
@@ -12,14 +12,22 @@ export default function ActivityRunner({
   activity,
   periodStudents = [],
   onBack,
+  onEditActivity,
   demoMode = false,
 }) {
   const isTimed = activity?.activityType === "time";
   const isShoulderStretch =
     activity?.exerciseId === "shoulder_stretch" ||
+    activity?.exerciseId === "shoulderstretch" ||
     String(activity?.exerciseName || "")
       .toLowerCase()
       .includes("shoulder");
+  const isTrunkLift =
+    activity?.exerciseId === "trunk_lift" ||
+    activity?.exerciseId === "trunklift" ||
+    String(activity?.exerciseName || "")
+      .toLowerCase()
+      .includes("trunk");
 
   // Local editable results map keyed by studentDocId
   const [resultsMap, setResultsMap] = useState(() => ({
@@ -44,45 +52,6 @@ export default function ActivityRunner({
   const [sortMode, setSortMode] = useState(isTimed ? "unfinished" : "lastName");
   const [manualEditStudent, setManualEditStudent] = useState(null);
   const [manualTimeDraft, setManualTimeDraft] = useState("");
-
-  // Edit activity name & description modal
-  const [editDetailsOpen, setEditDetailsOpen] = useState(false);
-  const [editTitleDraft, setEditTitleDraft] = useState("");
-  const [editDescDraft, setEditDescDraft] = useState("");
-  const [savingDetails, setSavingDetails] = useState(false);
-
-  const openEditDetails = () => {
-    setEditTitleDraft(activity?.title || "");
-    setEditDescDraft(activity?.description || "");
-    setEditDetailsOpen(true);
-  };
-
-  const handleSaveDetails = async (e) => {
-    e.preventDefault();
-    if (!editTitleDraft.trim()) {
-      alert("Please enter a name for this activity.");
-      return;
-    }
-    setSavingDetails(true);
-    try {
-      await updateActivityDetails(
-        workspaceId,
-        yearId,
-        activity.id,
-        {
-          title: editTitleDraft.trim(),
-          description: editDescDraft.trim(),
-        },
-        demoMode
-      );
-      setEditDetailsOpen(false);
-      setSaveMessage("Details updated");
-    } catch (err) {
-      alert("Could not update activity details: " + (err?.message || err));
-    } finally {
-      setSavingDetails(false);
-    }
-  };
 
   const inputRefs = useRef({});
   const pointerStartRef = useRef(null);
@@ -342,22 +311,81 @@ export default function ActivityRunner({
     handleCountChange(student, String(nextVal));
   };
 
-  const handleShoulderSideToggle = (student, side) => {
+  // Auto-default any unrecorded Shoulder Stretch students to Right Hand Over = Yes & Left Hand Over = Yes
+  useEffect(() => {
+    if (!isShoulderStretch || isTimed || activityStudents.length === 0) return;
+    let addedAny = false;
+    setResultsMap((prev) => {
+      const next = { ...prev };
+      activityStudents.forEach((stu) => {
+        if (!next[stu.id]) {
+          addedAny = true;
+          next[stu.id] = {
+            studentDocId: stu.id,
+            firstName: stu.firstName || "",
+            lastName: stu.lastName || "",
+            gender: stu.gender || "",
+            gradeLevel: stu.gradeLevel || "",
+            group: stu.group || "",
+            rightPass: true,
+            leftPass: true,
+            count: 2,
+            timeMs: null,
+            status: "recorded",
+            note: "R:Y L:Y",
+            recordedAt: Date.now(),
+          };
+        }
+      });
+      return addedAny ? next : prev;
+    });
+    if (addedAny) {
+      setDirty(true);
+    }
+  }, [isShoulderStretch, isTimed, activityStudents]);
+
+  const handleShoulderSideSet = (student, side, passBool) => {
     const existing = resultsMap?.[student.id] || {};
-    const prevLeft = Boolean(existing.leftPass);
-    const prevRight = Boolean(existing.rightPass);
-    const nextLeft = side === "L" ? !prevLeft : prevLeft;
-    const nextRight = side === "R" ? !prevRight : prevRight;
-    const score = (nextLeft ? 1 : 0) + (nextRight ? 1 : 0);
+    const prevRight =
+      typeof existing.rightPass === "boolean" ? existing.rightPass : true;
+    const prevLeft =
+      typeof existing.leftPass === "boolean" ? existing.leftPass : true;
+    const nextRight = side === "R" ? Boolean(passBool) : prevRight;
+    const nextLeft = side === "L" ? Boolean(passBool) : prevLeft;
+    const score = (nextRight ? 1 : 0) + (nextLeft ? 1 : 0);
     setDirty(true);
     setSaveMessage("");
     setResultsMap((prev) => ({
       ...prev,
       [student.id]: buildResultRecord(student, {
-        leftPass: nextLeft,
         rightPass: nextRight,
+        leftPass: nextLeft,
         count: score,
-        note: `L:${nextLeft ? "Y" : "N"} R:${nextRight ? "Y" : "N"}`,
+        note: `R:${nextRight ? "Y" : "N"} L:${nextLeft ? "Y" : "N"}`,
+        status: "recorded",
+      }),
+    }));
+  };
+
+  const handleTrunkLiftSelect = (student, num) => {
+    const existing = resultsMap?.[student.id];
+    const isSame =
+      existing?.status === "recorded" && Number(existing?.count) === num;
+    setDirty(true);
+    setSaveMessage("");
+    if (isSame) {
+      setResultsMap((prev) => {
+        const next = { ...prev };
+        delete next[student.id];
+        return next;
+      });
+      return;
+    }
+    setResultsMap((prev) => ({
+      ...prev,
+      [student.id]: buildResultRecord(student, {
+        count: num,
+        note: num === 9 ? "Passing" : "",
         status: "recorded",
       }),
     }));
@@ -544,6 +572,17 @@ export default function ActivityRunner({
     onBack();
   };
 
+  const handleOpenFullEdit = async () => {
+    if (latestDirtyRef.current) {
+      await flushSave();
+    }
+    onEditActivity?.({
+      ...activity,
+      results: latestResultsRef.current,
+      status: latestStatusRef.current,
+    });
+  };
+
   const progressPct =
     activityStudents.length > 0
       ? Math.round((recordedCount / activityStudents.length) * 100)
@@ -573,14 +612,16 @@ export default function ActivityRunner({
             >
               {activity.title}
             </h2>
-            <button
-              type="button"
-              onClick={openEditDetails}
-              title="Edit activity name and description"
-              className="text-[11px] font-semibold text-sky-700 hover:bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5 shrink-0"
-            >
-              Edit Info
-            </button>
+            {onEditActivity && (
+              <button
+                type="button"
+                onClick={handleOpenFullEdit}
+                title="Edit activity exercise, date, name, description, or students"
+                className="text-[11px] font-semibold text-sky-700 hover:bg-sky-50 border border-sky-200 rounded-lg px-2 py-0.5 shrink-0"
+              >
+                Edit Activity
+              </button>
+            )}
             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
               P{activity.period}
             </span>
@@ -905,7 +946,9 @@ export default function ActivityRunner({
               </h3>
               <p className="text-xs text-slate-500">
                 {isShoulderStretch
-                  ? "Enter 0 (Neither), 1 (One Side), or 2 (Both Sides), or tap L / R buttons."
+                  ? "Right Hand Over (Y/N) and Left Hand Over (Y/N) — defaults to Yes for every student. Tap N for any student who did not touch."
+                  : isTrunkLift
+                  ? "Tap a score from 1–9 inches for each student (9 = Passing). Tap the active number again to clear."
                   : `Type each student's ${activity.unit || "count"} in the box next to their name. Press Enter to jump to the next student.`}
               </p>
             </div>
@@ -966,80 +1009,203 @@ export default function ActivityRunner({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {isShoulderStretch && !isAbsent && !isExempt && (
-                      <div className="flex items-center gap-1 mr-1">
+                    {isShoulderStretch ? (
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {(() => {
+                          const rightYes =
+                            typeof res?.rightPass === "boolean"
+                              ? res.rightPass
+                              : true;
+                          const leftYes =
+                            typeof res?.leftPass === "boolean"
+                              ? res.leftPass
+                              : true;
+                          const disabledSide = isAbsent || isExempt;
+                          return (
+                            <>
+                              {/* Right Hand Over (Y/N) */}
+                              <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1">
+                                <span className="text-[11px] font-bold text-slate-700 whitespace-nowrap">
+                                  Right Hand Over:
+                                </span>
+                                <div className="inline-flex rounded-lg overflow-hidden border border-slate-300">
+                                  <button
+                                    type="button"
+                                    disabled={disabledSide}
+                                    onClick={() =>
+                                      handleShoulderSideSet(stu, "R", true)
+                                    }
+                                    className={`px-2.5 py-1 text-xs font-extrabold transition disabled:opacity-40 ${
+                                      !disabledSide && rightYes
+                                        ? "bg-emerald-700 text-white"
+                                        : "bg-white text-slate-600 hover:bg-emerald-50"
+                                    }`}
+                                  >
+                                    Y
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={disabledSide}
+                                    onClick={() =>
+                                      handleShoulderSideSet(stu, "R", false)
+                                    }
+                                    className={`px-2.5 py-1 text-xs font-extrabold border-l border-slate-300 transition disabled:opacity-40 ${
+                                      !disabledSide && !rightYes
+                                        ? "bg-rose-600 text-white"
+                                        : "bg-white text-slate-600 hover:bg-rose-50"
+                                    }`}
+                                  >
+                                    N
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Left Hand Over (Y/N) */}
+                              <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1">
+                                <span className="text-[11px] font-bold text-slate-700 whitespace-nowrap">
+                                  Left Hand Over:
+                                </span>
+                                <div className="inline-flex rounded-lg overflow-hidden border border-slate-300">
+                                  <button
+                                    type="button"
+                                    disabled={disabledSide}
+                                    onClick={() =>
+                                      handleShoulderSideSet(stu, "L", true)
+                                    }
+                                    className={`px-2.5 py-1 text-xs font-extrabold transition disabled:opacity-40 ${
+                                      !disabledSide && leftYes
+                                        ? "bg-emerald-700 text-white"
+                                        : "bg-white text-slate-600 hover:bg-emerald-50"
+                                    }`}
+                                  >
+                                    Y
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={disabledSide}
+                                    onClick={() =>
+                                      handleShoulderSideSet(stu, "L", false)
+                                    }
+                                    className={`px-2.5 py-1 text-xs font-extrabold border-l border-slate-300 transition disabled:opacity-40 ${
+                                      !disabledSide && !leftYes
+                                        ? "bg-rose-600 text-white"
+                                        : "bg-white text-slate-600 hover:bg-rose-50"
+                                    }`}
+                                  >
+                                    N
+                                  </button>
+                                </div>
+                              </div>
+
+                              {!disabledSide && (
+                                <span
+                                  className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
+                                    rightYes && leftYes
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : rightYes || leftYes
+                                      ? "bg-amber-100 text-amber-900"
+                                      : "bg-rose-100 text-rose-800"
+                                  }`}
+                                >
+                                  {rightYes && leftYes
+                                    ? "Pass (2/2)"
+                                    : rightYes || leftYes
+                                    ? "1/2"
+                                    : "0/2"}
+                                </span>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    ) : isTrunkLift ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => {
+                          const isSelected =
+                            !isAbsent &&
+                            !isExempt &&
+                            res?.status === "recorded" &&
+                            Number(res?.count) === num;
+                          const isPassNum = num === 9;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              disabled={isAbsent || isExempt}
+                              onClick={() => handleTrunkLiftSelect(stu, num)}
+                              className={`h-9 min-w-[36px] px-2 rounded-lg text-sm font-extrabold border transition disabled:opacity-40 ${
+                                isSelected
+                                  ? isPassNum
+                                    ? "bg-emerald-700 border-emerald-800 text-white shadow-xs"
+                                    : "bg-[#0f4c81] border-[#0f4c81] text-white shadow-xs"
+                                  : isPassNum
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                                  : "bg-white border-slate-300 text-slate-700 hover:bg-sky-50"
+                              }`}
+                            >
+                              {num}
+                              {isPassNum ? " ✓" : ""}
+                            </button>
+                          );
+                        })}
+                        {!isAbsent &&
+                          !isExempt &&
+                          res?.status === "recorded" &&
+                          Number(res?.count) === 9 && (
+                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                              Passing
+                            </span>
+                          )}
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => handleShoulderSideToggle(stu, "L")}
-                          className={`px-2 py-1.5 rounded-lg text-xs font-bold border ${
-                            res?.leftPass
-                              ? "bg-emerald-700 border-emerald-800 text-white"
-                              : "bg-white border-slate-300 text-slate-600"
-                          }`}
+                          disabled={isAbsent || isExempt}
+                          onClick={() => handleStepCount(stu, -1)}
+                          className="w-8 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-bold text-slate-700"
+                          aria-label={`Decrease count for ${stu.firstName}`}
                         >
-                          L {res?.leftPass ? "✓" : ""}
+                          −
                         </button>
+                        <input
+                          ref={(el) => {
+                            inputRefs.current[idx] = el;
+                          }}
+                          type="number"
+                          step="any"
+                          min="0"
+                          inputMode="decimal"
+                          disabled={isAbsent || isExempt}
+                          value={isAbsent || isExempt ? "" : countValue}
+                          onChange={(e) => handleCountChange(stu, e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const nextInput = inputRefs.current[idx + 1];
+                              if (nextInput) nextInput.focus();
+                            }
+                          }}
+                          placeholder={
+                            isAbsent
+                              ? "Absent"
+                              : isExempt
+                              ? "Exempt"
+                              : activity.unit || "Count"
+                          }
+                          className="w-24 h-10 text-center font-mono font-bold text-[17px] border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81] disabled:bg-slate-100"
+                        />
                         <button
                           type="button"
-                          onClick={() => handleShoulderSideToggle(stu, "R")}
-                          className={`px-2 py-1.5 rounded-lg text-xs font-bold border ${
-                            res?.rightPass
-                              ? "bg-emerald-700 border-emerald-800 text-white"
-                              : "bg-white border-slate-300 text-slate-600"
-                          }`}
+                          disabled={isAbsent || isExempt}
+                          onClick={() => handleStepCount(stu, 1)}
+                          className="w-8 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-bold text-slate-700"
+                          aria-label={`Increase count for ${stu.firstName}`}
                         >
-                          R {res?.rightPass ? "✓" : ""}
+                          +
                         </button>
                       </div>
                     )}
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={isAbsent || isExempt}
-                        onClick={() => handleStepCount(stu, -1)}
-                        className="w-8 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-bold text-slate-700"
-                        aria-label={`Decrease count for ${stu.firstName}`}
-                      >
-                        −
-                      </button>
-                      <input
-                        ref={(el) => {
-                          inputRefs.current[idx] = el;
-                        }}
-                        type="number"
-                        step="any"
-                        min="0"
-                        inputMode="decimal"
-                        disabled={isAbsent || isExempt}
-                        value={isAbsent || isExempt ? "" : countValue}
-                        onChange={(e) => handleCountChange(stu, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            const nextInput = inputRefs.current[idx + 1];
-                            if (nextInput) nextInput.focus();
-                          }
-                        }}
-                        placeholder={
-                          isAbsent
-                            ? "Absent"
-                            : isExempt
-                            ? "Exempt"
-                            : activity.unit || "Count"
-                        }
-                        className="w-24 h-10 text-center font-mono font-bold text-[17px] border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-2 focus:ring-[#0f4c81] disabled:bg-slate-100"
-                      />
-                      <button
-                        type="button"
-                        disabled={isAbsent || isExempt}
-                        onClick={() => handleStepCount(stu, 1)}
-                        className="w-8 h-9 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40 font-bold text-slate-700"
-                        aria-label={`Increase count for ${stu.firstName}`}
-                      >
-                        +
-                      </button>
-                    </div>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -1110,70 +1276,6 @@ export default function ActivityRunner({
                 className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
               >
                 Save Time
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Edit Activity Name & Description Modal */}
-      {editDetailsOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveDetails}
-            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-5 space-y-4"
-          >
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Edit Activity Details
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Update the activity name or add notes/description for this session.
-              </p>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Activity Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={editTitleDraft}
-                  onChange={(e) => setEditTitleDraft(e.target.value)}
-                  placeholder="Enter activity name"
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Description / Notes (Optional)
-                </label>
-                <textarea
-                  rows={3}
-                  value={editDescDraft}
-                  onChange={(e) => setEditDescDraft(e.target.value)}
-                  placeholder="e.g., Track turf, windy conditions, makeup heats..."
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={savingDetails}
-                onClick={() => setEditDetailsOpen(false)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingDetails}
-                className="px-4 py-2 rounded-xl bg-[#0f4c81] hover:bg-[#0c3e69] disabled:opacity-50 text-white text-xs font-bold"
-              >
-                {savingDetails ? "Saving..." : "Save Details"}
               </button>
             </div>
           </form>

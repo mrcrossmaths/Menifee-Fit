@@ -106,7 +106,18 @@ export function formatScoreValue(result, activityType, unit = "") {
       ? formatDuration(result.timeMs)
       : "—";
   }
+  if (
+    typeof result.rightPass === "boolean" ||
+    typeof result.leftPass === "boolean"
+  ) {
+    const r = result.rightPass ? "Y" : "N";
+    const l = result.leftPass ? "Y" : "N";
+    return `R:${r} L:${l}`;
+  }
   if (result.count != null && result.count !== "") {
+    if (String(unit || "").includes("1-9") && Number(result.count) === 9) {
+      return "9 (Pass)";
+    }
     return unit ? `${result.count} ${unit}` : String(result.count);
   }
   return "—";

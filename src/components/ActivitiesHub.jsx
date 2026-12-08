@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   createActivity,
   deleteActivity,
-  updateActivityDetails,
+  updateActivity,
   updateWorkspace,
 } from "../lib/dataStore";
 import {
@@ -17,6 +17,25 @@ import {
 } from "../lib/schoolHelpers";
 import ActivityRunner from "./ActivityRunner";
 
+function countRecordedScores(act) {
+  if (!act?.results || typeof act.results !== "object") return 0;
+  return Object.values(act.results).filter((r) => {
+    if (!r) return false;
+    if (r.status === "absent" || r.status === "exempt") return true;
+    return act.activityType === "time"
+      ? Number(r.timeMs) > 0
+      : r.count !== null && r.count !== undefined && r.count !== "";
+  }).length;
+}
+
+function isShoulderStretchExercise(ex) {
+  if (!ex) return false;
+  return (
+    ex.id === "shoulder_stretch" ||
+    String(ex.name || "").toLowerCase().includes("shoulder")
+  );
+}
+
 export default function ActivitiesHub({
   workspace,
   activeYear,
@@ -29,6 +48,7 @@ export default function ActivitiesHub({
   currentTeacherName = "",
   demoMode = false,
 }) {
+  const builderCardRef = useRef(null);
   const [openActivityId, setOpenActivityId] = useState(null);
   const [showBuilder, setShowBuilder] = useState(false);
   const [scope, setScope] = useState("mine"); // "mine" | "school"
@@ -65,11 +85,10 @@ export default function ActivitiesHub({
   // Filter saved activities list
   const [filterExerciseId, setFilterExerciseId] = useState("ALL");
 
-  // Inline edit state for existing activity name & description
-  const [editingActivityId, setEditingActivityId] = useState(null);
-  const [editTitleDraft, setEditTitleDraft] = useState("");
-  const [editDescriptionDraft, setEditDescriptionDraft] = useState("");
-  const [savingEdit, setSavingEdit] = useState(false);
+  // Full activity editing state (reuses the Activity Creator form)
+  const [editingActivity, setEditingActivity] = useState(null);
+  const [returnToRunnerId, setReturnToRunnerId] = useState(null);
+  const [hubStatusMsg, setHubStatusMsg] = useState("");
 
   const periodsConfig = useMemo(() => {
     const raw = Array.isArray(activeYear?.periods) ? activeYear.periods : [];
@@ -185,6 +204,14 @@ export default function ActivitiesHub({
     [activities, openActivityId]
   );
 
+  const editingRecordedCount = useMemo(
+    () => (editingActivity ? countRecordedScores(editingActivity) : 0),
+    [editingActivity]
+  );
+  const isActivityTypeLocked = Boolean(
+    editingActivity && editingRecordedCount > 0
+  );
+
   if (!activeYear) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-600">
@@ -192,6 +219,59 @@ export default function ActivitiesHub({
       </div>
     );
   }
+
+  const resetBuilderForm = () => {
+    const firstEx = exercises[0] || DEFAULT_EXERCISES[0];
+    setEditingActivity(null);
+    setReturnToRunnerId(null);
+    setExerciseId(firstEx?.id || "curlups");
+    setActivityType(firstEx?.defaultType === "time" ? "time" : "count");
+    setTitle("");
+    setDescription("");
+    setDate(getTodayIsoDate());
+    setSelectionMode("all");
+    setSelectedGroups([]);
+    setGenderFilter("ALL");
+    setCustomStudentIds([]);
+  };
+
+  const startEditActivity = (act, fromRunner = false) => {
+    if (!act) return;
+    if (onSelectPeriod && Number(act.period) !== Number(selectedPeriod)) {
+      onSelectPeriod(Number(act.period) || 1);
+    }
+    setOpenActivityId(null);
+    setReturnToRunnerId(fromRunner ? act.id : null);
+    setEditingActivity(act);
+    setExerciseId(act.exerciseId || exercises[0]?.id || "curlups");
+    setActivityType(act.activityType === "time" ? "time" : "count");
+    setTitle(act.title || "");
+    setDescription(act.description || "");
+    setDate(act.date || getTodayIsoDate());
+    setSelectionMode(act.selectionMode || "all");
+    setSelectedGroups(
+      Array.isArray(act.selectedGroups) ? act.selectedGroups : []
+    );
+    setGenderFilter("ALL");
+    setCustomStudentIds(Array.isArray(act.studentIds) ? act.studentIds : []);
+    setShowBuilder(true);
+    setHubStatusMsg("");
+    setTimeout(() => {
+      builderCardRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 60);
+  };
+
+  const cancelEditActivity = () => {
+    const returnId = returnToRunnerId;
+    resetBuilderForm();
+    setShowBuilder(false);
+    if (returnId) {
+      setOpenActivityId(returnId);
+    }
+  };
 
   // If an activity is open, render the Count or Timed Runner
   if (openActivity) {
@@ -204,6 +284,7 @@ export default function ActivitiesHub({
           (s) => Number(s.period) === Number(openActivity.period)
         )}
         onBack={() => setOpenActivityId(null)}
+        onEditActivity={(act) => startEditActivity(act, true)}
         demoMode={demoMode}
       />
     );
@@ -211,6 +292,7 @@ export default function ActivitiesHub({
 
   const handleExerciseChange = (nextExId) => {
     setExerciseId(nextExId);
+    if (isActivityTypeLocked) return;
     const found = exercises.find((ex) => ex.id === nextExId);
     if (found) {
       setActivityType(found.defaultType === "time" ? "time" : "count");
@@ -265,7 +347,7 @@ export default function ActivitiesHub({
     }
   };
 
-  const handleCreateActivity = async (e) => {
+  const handleSubmitActivity = async (e) => {
     e.preventDefault();
     if (activePeriodStudents.length === 0) {
       alert(
@@ -279,79 +361,111 @@ export default function ActivitiesHub({
     }
 
     setCreating(true);
+    setHubStatusMsg("");
     try {
       const ex = selectedExercise || exercises[0];
+      const effectiveActivityType = isActivityTypeLocked
+        ? editingActivity.activityType === "time"
+          ? "time"
+          : "count"
+        : activityType === "time"
+        ? "time"
+        : "count";
       const autoTitle = `${ex.name} — ${currentPeriodConfig.label}${
         selectionMode === "group" && selectedGroups.length > 0
           ? ` (${selectedGroups.join(", ")})`
           : ""
       }`;
+      const finalTitle = title.trim() || autoTitle;
+      const finalUnit =
+        effectiveActivityType === "time" ? "time" : ex.unit || "reps";
+
+      if (editingActivity) {
+        const returnId = returnToRunnerId;
+        await updateActivity(
+          workspace.id,
+          activeYear.id,
+          editingActivity.id,
+          {
+            title: finalTitle,
+            description: description.trim(),
+            date: date || editingActivity.date || getTodayIsoDate(),
+            exerciseId: ex.id,
+            exerciseName: ex.name,
+            unit: finalUnit,
+            activityType: effectiveActivityType,
+            selectionMode,
+            selectedGroups: selectionMode === "group" ? selectedGroups : [],
+            studentIds: resolvedStudentIds,
+          },
+          demoMode
+        );
+        resetBuilderForm();
+        setShowBuilder(false);
+        if (returnId) {
+          setOpenActivityId(returnId);
+        } else {
+          setHubStatusMsg(`Updated "${finalTitle}".`);
+        }
+        return;
+      }
+
+      // Shoulder Stretch defaults every student to Right Hand Over = Yes & Left Hand Over = Yes
+      const initialResults = {};
+      if (effectiveActivityType === "count" && isShoulderStretchExercise(ex)) {
+        const stuById = new Map(activePeriodStudents.map((s) => [s.id, s]));
+        resolvedStudentIds.forEach((stuId) => {
+          const s = stuById.get(stuId);
+          if (!s) return;
+          initialResults[stuId] = {
+            studentDocId: s.id,
+            firstName: s.firstName || "",
+            lastName: s.lastName || "",
+            gender: s.gender || "",
+            gradeLevel: s.gradeLevel || "",
+            group: s.group || "",
+            rightPass: true,
+            leftPass: true,
+            count: 2,
+            timeMs: null,
+            status: "recorded",
+            note: "R:Y L:Y",
+            recordedAt: Date.now(),
+          };
+        });
+      }
+
       const created = await createActivity(
         workspace.id,
         activeYear.id,
         {
-          title: title.trim() || autoTitle,
+          title: finalTitle,
           description: description.trim(),
           date: date || getTodayIsoDate(),
           period: selectedPeriod,
           exerciseId: ex.id,
           exerciseName: ex.name,
-          unit: activityType === "time" ? "time" : ex.unit || "reps",
-          activityType,
+          unit: finalUnit,
+          activityType: effectiveActivityType,
           selectionMode,
           selectedGroups: selectionMode === "group" ? selectedGroups : [],
           studentIds: resolvedStudentIds,
           teacherUid: currentTeacherUid,
           teacherName: currentTeacherName,
-          results: {},
+          results: initialResults,
         },
         demoMode
       );
-      setTitle("");
-      setDescription("");
+      resetBuilderForm();
+      setShowBuilder(false);
       setOpenActivityId(created.id);
     } catch (err) {
-      alert("Could not create activity: " + err.message);
+      alert(
+        (editingActivity ? "Could not update activity: " : "Could not create activity: ") +
+          (err?.message || err)
+      );
     } finally {
       setCreating(false);
-    }
-  };
-
-  const startEditActivity = (act) => {
-    setEditingActivityId(act.id);
-    setEditTitleDraft(act.title || "");
-    setEditDescriptionDraft(act.description || "");
-  };
-
-  const cancelEditActivity = () => {
-    setEditingActivityId(null);
-    setEditTitleDraft("");
-    setEditDescriptionDraft("");
-  };
-
-  const handleSaveEditActivity = async (e, actId) => {
-    e.preventDefault();
-    if (!editTitleDraft.trim()) {
-      alert("Please enter a name for the activity.");
-      return;
-    }
-    setSavingEdit(true);
-    try {
-      await updateActivityDetails(
-        workspace.id,
-        activeYear.id,
-        actId,
-        {
-          title: editTitleDraft.trim(),
-          description: editDescriptionDraft.trim(),
-        },
-        demoMode
-      );
-      cancelEditActivity();
-    } catch (err) {
-      alert("Could not update activity: " + (err?.message || err));
-    } finally {
-      setSavingEdit(false);
     }
   };
 
@@ -401,10 +515,19 @@ export default function ActivitiesHub({
             </div>
             <button
               type="button"
-              onClick={() => setShowBuilder((v) => !v)}
+              onClick={() => {
+                if (showBuilder && !editingActivity) {
+                  setShowBuilder(false);
+                } else {
+                  resetBuilderForm();
+                  setShowBuilder(true);
+                }
+              }}
               className="text-xs bg-[#0f4c81] hover:bg-[#0c3e69] text-white font-semibold px-3.5 py-2 rounded-lg"
             >
-              {showBuilder ? "Hide Activity Creator" : "+ New Activity"}
+              {showBuilder && !editingActivity
+                ? "Hide Activity Creator"
+                : "+ New Activity"}
             </button>
           </div>
         </div>
@@ -449,20 +572,58 @@ export default function ActivitiesHub({
         </div>
       </div>
 
-      {/* Create Activity Card */}
+      {hubStatusMsg && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-2">
+          <span>✓ {hubStatusMsg}</span>
+          <button
+            type="button"
+            onClick={() => setHubStatusMsg("")}
+            className="text-emerald-700 hover:underline font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Create or Edit Activity Card */}
       {showBuilder && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div
+          ref={builderCardRef}
+          className={`bg-white rounded-2xl shadow-sm border p-5 space-y-4 ${
+            editingActivity ? "border-sky-400 ring-1 ring-sky-200" : "border-slate-200"
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900">
-              Create New Activity — {currentPeriodConfig.label}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAddExercise((v) => !v)}
-              className="text-xs text-sky-700 hover:underline font-semibold"
-            >
-              {showAddExercise ? "Close New Exercise Form" : "+ Add Custom Exercise"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                {editingActivity
+                  ? `Edit Activity — ${currentPeriodConfig.label}`
+                  : `Create New Activity — ${currentPeriodConfig.label}`}
+              </h3>
+              {editingActivity && (
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">
+                  Editing Saved Activity
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowAddExercise((v) => !v)}
+                className="text-xs text-sky-700 hover:underline font-semibold"
+              >
+                {showAddExercise ? "Close New Exercise Form" : "+ Add Custom Exercise"}
+              </button>
+              {editingActivity && (
+                <button
+                  type="button"
+                  onClick={cancelEditActivity}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg px-2.5 py-1 bg-white"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
           </div>
 
           {showAddExercise && (
@@ -536,7 +697,7 @@ export default function ActivitiesHub({
               </button>
             </div>
           ) : (
-            <form onSubmit={handleCreateActivity} className="space-y-4">
+            <form onSubmit={handleSubmitActivity} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 {/* Exercise Picker */}
                 <div className="sm:col-span-4">
@@ -556,35 +717,48 @@ export default function ActivitiesHub({
                   </select>
                 </div>
 
-                {/* Activity Type Toggle: Count vs Time */}
+                {/* Activity Type Toggle: Count vs Time (locked if scores already exist) */}
                 <div className="sm:col-span-4">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Activity Type
+                    Activity Type{" "}
+                    {isActivityTypeLocked && (
+                      <span className="text-[10px] font-bold text-amber-700">
+                        (Locked)
+                      </span>
+                    )}
                   </label>
                   <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
                     <button
                       type="button"
+                      disabled={isActivityTypeLocked}
                       onClick={() => setActivityType("count")}
-                      className={`py-1.5 rounded-lg text-xs font-bold transition ${
+                      className={`py-1.5 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
                         activityType === "count"
                           ? "bg-white text-[#0f4c81] shadow-xs"
-                          : "text-slate-600 hover:text-slate-900"
+                          : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
                       }`}
                     >
                       Count (Input Box)
                     </button>
                     <button
                       type="button"
+                      disabled={isActivityTypeLocked}
                       onClick={() => setActivityType("time")}
-                      className={`py-1.5 rounded-lg text-xs font-bold transition ${
+                      className={`py-1.5 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
                         activityType === "time"
                           ? "bg-white text-indigo-700 shadow-xs"
-                          : "text-slate-600 hover:text-slate-900"
+                          : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
                       }`}
                     >
                       Time (Stopwatch)
                     </button>
                   </div>
+                  {isActivityTypeLocked && (
+                    <p className="text-[10px] text-amber-800 mt-1 leading-tight">
+                      Locked because {editingRecordedCount} score
+                      {editingRecordedCount === 1 ? "" : "s"} already recorded.
+                    </p>
+                  )}
                 </div>
 
                 {/* Date */}
@@ -769,14 +943,28 @@ export default function ActivitiesHub({
                 )}
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {editingActivity && (
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={cancelEditActivity}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm"
+                  >
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={creating || resolvedStudentIds.length === 0}
                   className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white font-bold text-sm shadow-xs"
                 >
                   {creating
-                    ? "Starting..."
+                    ? editingActivity
+                      ? "Saving Changes..."
+                      : "Starting..."
+                    : editingActivity
+                    ? "Save Activity Changes"
                     : activityType === "time"
                     ? "Create & Open Stopwatch Timer →"
                     : "Create & Open Score Entry →"}
@@ -817,78 +1005,15 @@ export default function ActivitiesHub({
               const total = Array.isArray(act.studentIds)
                 ? act.studentIds.length
                 : 0;
-              const recorded = Object.values(act.results || {}).filter((r) => {
-                if (!r) return false;
-                if (r.status === "absent" || r.status === "exempt") return true;
-                return act.activityType === "time"
-                  ? Number(r.timeMs) > 0
-                  : r.count !== null && r.count !== undefined && r.count !== "";
-              }).length;
-
-              const isEditing = editingActivityId === act.id;
-
-              if (isEditing) {
-                return (
-                  <form
-                    key={act.id}
-                    onSubmit={(e) => handleSaveEditActivity(e, act.id)}
-                    className="p-4 bg-sky-50/70 space-y-3"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                      <div className="sm:col-span-5">
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Activity Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          autoFocus
-                          value={editTitleDraft}
-                          onChange={(e) => setEditTitleDraft(e.target.value)}
-                          placeholder="Enter activity name"
-                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
-                        />
-                      </div>
-                      <div className="sm:col-span-7">
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Description / Notes (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={editDescriptionDraft}
-                          onChange={(e) =>
-                            setEditDescriptionDraft(e.target.value)
-                          }
-                          placeholder="Add notes or description for this session"
-                          className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
-                        />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={savingEdit}
-                        onClick={cancelEditActivity}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={savingEdit}
-                        className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold"
-                      >
-                        {savingEdit ? "Saving..." : "Save Changes"}
-                      </button>
-                    </div>
-                  </form>
-                );
-              }
+              const recorded = countRecordedScores(act);
+              const isBeingEdited = editingActivity?.id === act.id;
 
               return (
                 <div
                   key={act.id}
-                  className="p-4 hover:bg-slate-50 transition flex flex-wrap items-center justify-between gap-3"
+                  className={`p-4 transition flex flex-wrap items-center justify-between gap-3 ${
+                    isBeingEdited ? "bg-sky-50/70" : "hover:bg-slate-50"
+                  }`}
                 >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">

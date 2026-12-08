@@ -1996,17 +1996,22 @@ export async function saveActivityResults(
   );
 }
 
-export async function updateActivityDetails(
+export async function updateActivity(
   workspaceId,
   yearId,
   activityId,
-  { title, description },
+  patch,
   demoMode = false
 ) {
-  const cleanTitle = String(title || "").trim();
-  const cleanDescription = String(description || "").trim();
-  if (!cleanTitle) {
-    throw new Error("Activity name cannot be empty.");
+  const cleanPatch = { ...patch };
+  if ("title" in cleanPatch) {
+    cleanPatch.title = String(cleanPatch.title || "").trim();
+    if (!cleanPatch.title) {
+      throw new Error("Activity name cannot be empty.");
+    }
+  }
+  if ("description" in cleanPatch) {
+    cleanPatch.description = String(cleanPatch.description || "").trim();
   }
 
   if (demoMode) {
@@ -2017,8 +2022,7 @@ export async function updateActivityDetails(
       a.id === activityId
         ? {
             ...a,
-            title: cleanTitle,
-            description: cleanDescription,
+            ...cleanPatch,
             updatedAt: Date.now(),
           }
         : a
@@ -2038,10 +2042,25 @@ export async function updateActivityDetails(
       activityId
     ),
     {
-      title: cleanTitle,
-      description: cleanDescription,
+      ...cleanPatch,
       updatedAt: serverTimestamp(),
     }
+  );
+}
+
+export async function updateActivityDetails(
+  workspaceId,
+  yearId,
+  activityId,
+  { title, description },
+  demoMode = false
+) {
+  return updateActivity(
+    workspaceId,
+    yearId,
+    activityId,
+    { title, description },
+    demoMode
   );
 }
 
