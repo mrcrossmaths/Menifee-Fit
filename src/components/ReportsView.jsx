@@ -670,7 +670,10 @@ export default function ReportsView({
       if (selectedTestsOrdered.length === 1) {
         return selectedTestsOrdered[0].name;
       }
-      return selectedTestsOrdered.map((t) => t.name).join("_vs_");
+      if (selectedTestsOrdered.length === 2) {
+        return selectedTestsOrdered.map((t) => t.name).join("_vs_");
+      }
+      return `${selectedTestsOrdered[0].name}_to_${selectedTestsOrdered[selectedTestsOrdered.length - 1].name}`;
     }
     if (effectiveReportScope === "exercise") {
       const ex = exercises.find((e) => e.id === reportExerciseId);

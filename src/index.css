@@ -6,6 +6,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Unmistakable warm amber diagonal-stripe background for Demo / Sample Sandbox mode */
+.demo-mode-bg {
+  background-color: #fef3c7;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(245, 158, 11, 0.14) 0px,
+    rgba(245, 158, 11, 0.14) 14px,
+    rgba(255, 251, 235, 0.72) 14px,
+    rgba(255, 251, 235, 0.72) 28px
+  );
+}
+
 /* Dedicated right-side scrollbar for high-density runner timer grid */
 .runner-scroll-area {
   scrollbar-gutter: stable;
@@ -39,8 +51,10 @@ body {
     margin: 0.45in;
   }
 
-  body {
+  body,
+  .demo-mode-bg {
     background: #ffffff !important;
+    background-image: none !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;

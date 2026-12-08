@@ -282,6 +282,51 @@ export default function SuperAdminPanel({
     }
   };
 
+  const handleRefreshSampleTestSchool = async () => {
+    if (!sampleSandboxWorkspace) return;
+    if (
+      !confirm(
+        `Refresh "${sampleSandboxWorkspace.name}" with the latest expanded sample dataset (3 Fitness Tests: Fall, Winter & Spring; all 6 FitnessGram exercises repeating including Shoulder Stretch & Trunk Lift; 36 fictional students; and 1-off activities)? Real schools will NOT be affected.`
+      )
+    ) {
+      return;
+    }
+    setSampleBusy(true);
+    setStatusMsg("");
+    try {
+      const wasActive = activeWorkspaceId === sampleSandboxWorkspace.id;
+      await adminDeleteSampleTestSchool(sampleSandboxWorkspace, demoMode);
+      const res = await adminCreateSampleTestSchool(
+        { adminUid: currentUser?.uid || "demo-admin" },
+        demoMode
+      );
+      setOpenSections((prev) => ({ ...prev, schools: true }));
+      if (wasActive && onSelectWorkspace) {
+        onSelectWorkspace(res.workspace);
+      }
+      setStatusMsg(
+        `Refreshed "${res.workspace.name}" with 3 Fitness Tests (Fall, Winter, Spring), ${res.studentsCount} fictional student records, and ${res.activitiesCount} FitnessGram activities (including Shoulder Stretch & Trunk Lift).`
+      );
+    } catch (err) {
+      alert("Could not refresh sample test school: " + (err?.message || err));
+    } finally {
+      setSampleBusy(false);
+    }
+  };
+
+  const handleCopyCoachDemoLink = async () => {
+    const demoUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/demo`
+        : "https://menifee-fit.crosstechnow.com/demo";
+    try {
+      await navigator.clipboard.writeText(demoUrl);
+      setStatusMsg(`Copied Coach Demo Link: ${demoUrl}`);
+    } catch {
+      prompt("Copy Coach Demo Link:", demoUrl);
+    }
+  };
+
   const handleDeleteSampleTestSchool = async () => {
     if (!sampleSandboxWorkspace) return;
     if (
@@ -1066,9 +1111,18 @@ export default function SuperAdminPanel({
                 disabled={sampleBusy}
                 onClick={() => onSelectWorkspace?.(sampleSandboxWorkspace)}
                 title="Open the fictional sandbox school to test rosters, activities, reports, and records"
-                className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-900"
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 text-amber-950"
               >
                 🧪 Open Sample School
+              </button>
+              <button
+                type="button"
+                disabled={sampleBusy}
+                onClick={handleRefreshSampleTestSchool}
+                title="Re-seed Menifee Test Middle School with the latest 3 Fitness Tests and all 6 repeating exercises"
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-900"
+              >
+                {sampleBusy ? "Refreshing..." : "🔄 Refresh Sample Data"}
               </button>
               <button
                 type="button"
@@ -1085,12 +1139,20 @@ export default function SuperAdminPanel({
               type="button"
               disabled={sampleBusy}
               onClick={handleCreateSampleTestSchool}
-              title="Create a dedicated fictional test school with 2 years, 6 periods, 36 students (zero IDs), all 6 FitnessGram exercises, and public /records"
+              title="Create a dedicated fictional test school with 2 years, 6 periods, 36 students (zero IDs), 3 Fitness Tests, all 6 FitnessGram exercises, and public /records"
               className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-900"
             >
               {sampleBusy ? "Creating Sample School..." : "🧪 Create Sample Test School"}
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleCopyCoachDemoLink}
+            title="Copy the direct /demo link so coaches can try Menifee Test Middle School without signing in"
+            className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-amber-400 bg-amber-100/80 hover:bg-amber-200 text-amber-950"
+          >
+            🔗 Copy Coach Demo Link
+          </button>
           <button
             type="button"
             disabled={purgingIds || workspaces.length === 0}

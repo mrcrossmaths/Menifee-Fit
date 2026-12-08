@@ -130,10 +130,23 @@ function parsePrivacyRoute() {
   return params.has("privacy");
 }
 
+function parseDemoRoute() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname || "/";
+  if (pathname === "/demo" || pathname.startsWith("/demo/")) {
+    return true;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return params.has("demo") || params.has("sample");
+}
+
 export default function App() {
+  const [directDemoRoute, setDirectDemoRoute] = useState(() => parseDemoRoute());
   const [user, setUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
-  const [demoMode, setDemoMode] = useState(false);
+  const [authLoading, setAuthLoading] = useState(
+    () => isFirebaseConfigured && !parseDemoRoute()
+  );
+  const [demoMode, setDemoMode] = useState(() => parseDemoRoute());
   const [accountBlockedError, setAccountBlockedError] = useState("");
   const [reportLinkTarget, setReportLinkTarget] = useState(() =>
     parseReportQueryParam()
@@ -197,9 +210,9 @@ export default function App() {
   const [settingsStatus, setSettingsStatus] = useState("");
 
   const isSuperAdmin = useMemo(() => {
-    if (demoMode) return true;
+    if (demoMode) return !directDemoRoute;
     return isSuperAdminEmail(user?.email);
-  }, [user?.email, demoMode]);
+  }, [user?.email, demoMode, directDemoRoute]);
 
   const isSupportingOtherWorkspace = Boolean(
     isSuperAdmin &&
@@ -676,6 +689,14 @@ export default function App() {
     }
     if (demoMode) {
       setDemoMode(false);
+      if (directDemoRoute) {
+        setDirectDemoRoute(false);
+        try {
+          window.history.replaceState({}, "", "/");
+        } catch {
+          // ignore history errors
+        }
+      }
       return;
     }
     if (auth) await signOut(auth);
@@ -1632,7 +1653,24 @@ export default function App() {
   }
 
   const isStandaloneAdminMode = Boolean(isSuperAdmin && !workspace?.id);
-  const headerBgColor = isStandaloneAdminMode ? "#0f172a" : brandColor;
+  const isDemoOrSampleSite = Boolean(demoMode || workspace?.isSampleSandbox);
+  const headerBgColor = isStandaloneAdminMode
+    ? "#0f172a"
+    : isDemoOrSampleSite
+    ? "#b45309"
+    : brandColor;
+
+  const handleResetSampleDemo = () => {
+    if (
+      !confirm(
+        "Reset Menifee Test Middle School demo data back to its original 3 Fitness Tests and 36 sample students?"
+      )
+    ) {
+      return;
+    }
+    resetDemoState();
+    setWorkspaceReloadKey((k) => k + 1);
+  };
 
   const navTabs = isStandaloneAdminMode
     ? [{ id: "admin", label: "Super Admin Console" }]
@@ -1651,7 +1689,45 @@ export default function App() {
     navTabs.find((t) => t.id === effectiveTab)?.label || "Menifee-Fit";
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+    <div
+      className={`min-h-screen text-slate-900 flex flex-col ${
+        isDemoOrSampleSite ? "demo-mode-bg" : "bg-slate-100"
+      }`}
+    >
+      {/* Unmistakable Demo / Sample Site Banner */}
+      {isDemoOrSampleSite && !isStandaloneAdminMode && (
+        <div className="sticky top-0 z-40 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-slate-950 border-b-2 border-amber-700/40 px-3 py-2 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2 shadow-sm no-print">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950 text-amber-300 text-[10px] uppercase tracking-wider shrink-0">
+              🧪 DEMO SITE
+            </span>
+            <span className="truncate">
+              {demoMode
+                ? "Menifee Test Middle School (Sample Data Only) — Try Fitness Tests, Reports & ZIP PDFs safely in your browser!"
+                : `Sample Sandbox School: "${workspace?.name}" — Fictional testing data only (not real student records)`}
+            </span>
+          </div>
+          {demoMode && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleResetSampleDemo}
+                className="bg-white/90 hover:bg-white text-amber-950 border border-amber-700/30 px-2.5 py-1 rounded-lg text-[11px] font-bold transition"
+              >
+                🔄 Reset Demo Data
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="bg-slate-950 hover:bg-slate-800 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold transition"
+              >
+                Go to Live Sign-In →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Super Admin Support Banner when intentionally supporting a school workspace */}
       {isSupportingOtherWorkspace && (
         <div className="bg-amber-400 text-slate-950 px-3 py-1.5 text-xs font-bold flex flex-wrap items-center justify-between gap-2 no-print">
@@ -1701,6 +1777,11 @@ export default function App() {
               <span className="text-base font-extrabold tracking-tight shrink-0">
                 Menifee-Fit
               </span>
+              {isDemoOrSampleSite && (
+                <span className="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-yellow-300 text-slate-950 shrink-0">
+                  DEMO
+                </span>
+              )}
               <span className="text-[11px] font-semibold bg-white/15 px-2 py-0.5 rounded-full truncate">
                 {activeTabLabel}
               </span>
@@ -1886,6 +1967,11 @@ export default function App() {
                     <h1 className="text-xl font-extrabold tracking-tight">
                       Menifee-Fit
                     </h1>
+                    {isDemoOrSampleSite && (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-yellow-300 text-slate-950 shadow-sm">
+                        DEMO SANDBOX
+                      </span>
+                    )}
                     <OfflineSyncBadge demoMode={demoMode} />
                     {isSuperAdmin && (
                       <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-300 text-slate-950">

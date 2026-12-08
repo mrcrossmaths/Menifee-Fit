@@ -33,7 +33,7 @@ import {
 } from "./recordsUtils";
 import { buildSampleTestSchoolDataset } from "./sampleSeedBuilder";
 
-const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v4";
+const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v5";
 const demoListeners = new Set();
 
 export function emailMapKey(email) {
@@ -55,463 +55,109 @@ function notifyDemoListeners() {
 
 function createInitialDemoState() {
   const ws1Id = "demo-ws-1";
-  const ws2Id = "demo-ws-2";
-  const year1Id = generateId("yr");
-  const year2Id = generateId("yr");
-  const yearLabel = getSuggestedSchoolYearLabel();
+  const activeYrId = generateId("yr_cur");
+  const prevYrId = generateId("yr_prev");
 
-  const stu1 = generateId("stu");
-  const stu2 = generateId("stu");
-  const stu3 = generateId("stu");
-  const stu4 = generateId("stu");
-  const stu5 = generateId("stu");
-  const stu6 = generateId("stu");
+  const dataset = buildSampleTestSchoolDataset({
+    adminUid: "demo-admin",
+    primaryTeacherUid: "demo-admin",
+    primaryTeacherName: "Coach Rivera (Demo)",
+    primaryTeacherEmail: "coach.rivera.demo@menifeeusd.org",
+  });
 
-  const sampleStudentsWs1 = [
-    {
-      id: stu1,
-      period: 1,
-      firstName: "Maya",
-      lastName: "Lin",
-      gender: "Female",
-      gradeLevel: "7",
-      group: "Group A",
-      teacherUid: "demo-admin",
-      teacherName: "Coach Cross",
-      sharedWithUids: [],
-      active: true,
-      createdAt: Date.now(),
-    },
-    {
-      id: stu2,
-      period: 1,
-      firstName: "Liam",
-      lastName: "Vance",
-      gender: "Male",
-      gradeLevel: "7",
-      group: "Group A",
-      teacherUid: "demo-admin",
-      teacherName: "Coach Cross",
-      sharedWithUids: ["demo-teacher-2"],
-      active: true,
-      createdAt: Date.now(),
-    },
-    {
-      id: stu3,
-      period: 1,
-      firstName: "Sofia",
-      lastName: "Ramirez",
-      gender: "Female",
-      gradeLevel: "7",
-      group: "Group B",
-      teacherUid: "demo-admin",
-      teacherName: "Coach Cross",
-      sharedWithUids: [],
-      active: true,
-      createdAt: Date.now(),
-    },
-    {
-      id: stu4,
-      period: 1,
-      firstName: "Noah",
-      lastName: "Patel",
-      gender: "Male",
-      gradeLevel: "7",
-      group: "Group B",
-      teacherUid: "demo-admin",
-      teacherName: "Coach Cross",
-      sharedWithUids: [],
-      active: true,
-      createdAt: Date.now(),
-    },
-    {
-      id: stu5,
-      period: 2,
-      firstName: "Ava",
-      lastName: "Brooks",
-      gender: "Female",
-      gradeLevel: "8",
-      group: "Group A",
-      teacherUid: "demo-teacher-2",
-      teacherName: "Coach Martinez",
-      sharedWithUids: [],
-      active: true,
-      createdAt: Date.now(),
-    },
-    {
-      id: stu6,
-      period: 2,
-      firstName: "Ethan",
-      lastName: "Morales",
-      gender: "Male",
-      gradeLevel: "8",
-      group: "Group A",
-      teacherUid: "demo-teacher-2",
-      teacherName: "Coach Martinez",
-      sharedWithUids: [],
-      active: true,
-      createdAt: Date.now(),
-    },
-  ];
+  const demoWorkspace = {
+    id: ws1Id,
+    ...dataset.workspacePayload,
+    createdAt: Date.now(),
+  };
 
-  const sampleActivitiesWs1 = [
-    {
-      id: generateId("act"),
-      title: "Fall Curl-Ups — Period 1",
-      date: "2026-09-18",
-      period: 1,
-      exerciseId: "curlups",
-      exerciseName: "Curl-Ups",
-      unit: "reps",
-      activityType: "count",
-      fitnessTestId: "ft_demo_fall",
-      fitnessTestName: "Fall Fitness Test",
-      selectionMode: "all",
-      selectedGroups: [],
-      studentIds: [stu1, stu2, stu3, stu4],
-      status: "completed",
-      results: {
-        [stu1]: {
-          studentDocId: stu1,
-          firstName: "Maya",
-          lastName: "Lin",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group A",
-          count: 34,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu2]: {
-          studentDocId: stu2,
-          firstName: "Liam",
-          lastName: "Vance",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group A",
-          count: 42,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu3]: {
-          studentDocId: stu3,
-          firstName: "Sofia",
-          lastName: "Ramirez",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group B",
-          count: 29,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu4]: {
-          studentDocId: stu4,
-          firstName: "Noah",
-          lastName: "Patel",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group B",
-          count: 38,
-          timeMs: null,
-          status: "recorded",
-        },
-      },
-      createdAt: Date.now() - 86400000 * 30,
-      updatedAt: Date.now() - 86400000 * 30,
-    },
-    {
-      id: generateId("act"),
-      title: "Winter Curl-Ups — Period 1",
-      date: "2026-11-15",
-      period: 1,
-      exerciseId: "curlups",
-      exerciseName: "Curl-Ups",
-      unit: "reps",
-      activityType: "count",
-      fitnessTestId: "ft_demo_winter",
-      fitnessTestName: "Winter Fitness Test",
-      selectionMode: "all",
-      selectedGroups: [],
-      studentIds: [stu1, stu2, stu3, stu4],
-      status: "completed",
-      results: {
-        [stu1]: {
-          studentDocId: stu1,
-          firstName: "Maya",
-          lastName: "Lin",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group A",
-          count: 45,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu2]: {
-          studentDocId: stu2,
-          firstName: "Liam",
-          lastName: "Vance",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group A",
-          count: 51,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu3]: {
-          studentDocId: stu3,
-          firstName: "Sofia",
-          lastName: "Ramirez",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group B",
-          count: 36,
-          timeMs: null,
-          status: "recorded",
-        },
-        [stu4]: {
-          studentDocId: stu4,
-          firstName: "Noah",
-          lastName: "Patel",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group B",
-          count: 44,
-          timeMs: null,
-          status: "recorded",
-        },
-      },
-      createdAt: Date.now() - 86400000 * 10,
-      updatedAt: Date.now() - 86400000 * 10,
-    },
-    {
-      id: generateId("act"),
-      title: "Fall Mile Run — Period 1",
-      date: "2026-10-04",
-      period: 1,
-      exerciseId: "mile",
-      exerciseName: "Mile Run",
-      unit: "time",
-      activityType: "time",
-      fitnessTestId: "ft_demo_fall",
-      fitnessTestName: "Fall Fitness Test",
-      selectionMode: "all",
-      selectedGroups: [],
-      studentIds: [stu1, stu2, stu3, stu4],
-      status: "completed",
-      results: {
-        [stu1]: {
-          studentDocId: stu1,
-          firstName: "Maya",
-          lastName: "Lin",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group A",
-          count: null,
-          timeMs: 472400,
-          status: "recorded",
-        },
-        [stu2]: {
-          studentDocId: stu2,
-          firstName: "Liam",
-          lastName: "Vance",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group A",
-          count: null,
-          timeMs: 438200,
-          status: "recorded",
-        },
-        [stu3]: {
-          studentDocId: stu3,
-          firstName: "Sofia",
-          lastName: "Ramirez",
-          gender: "Female",
-          gradeLevel: "7",
-          group: "Group B",
-          count: null,
-          timeMs: 515800,
-          status: "recorded",
-        },
-        [stu4]: {
-          studentDocId: stu4,
-          firstName: "Noah",
-          lastName: "Patel",
-          gender: "Male",
-          gradeLevel: "7",
-          group: "Group B",
-          count: null,
-          timeMs: 461000,
-          status: "recorded",
-        },
-      },
-      createdAt: Date.now() - 86400000 * 20,
-      updatedAt: Date.now() - 86400000 * 20,
-    },
-  ];
+  const activeYearObj = {
+    id: activeYrId,
+    ...dataset.activeYear,
+    createdAt: Date.now(),
+  };
+
+  const prevYearObj = {
+    id: prevYrId,
+    ...dataset.prevYear,
+    createdAt: Date.now() - 86400000 * 365,
+  };
+
+  const activeStudents = dataset.activeStudents.map((s) => ({
+    ...s,
+    createdAt: Date.now(),
+  }));
+
+  const prevStudents = dataset.prevStudents.map((s) => ({
+    ...s,
+    createdAt: Date.now() - 86400000 * 365,
+  }));
+
+  const activeActivities = dataset.activeActivities.map((a, idx) => ({
+    id: generateId(`act_cur_${idx}`),
+    ...a,
+    createdAt: Date.now() - idx * 60000,
+    updatedAt: Date.now() - idx * 60000,
+  }));
+
+  const prevActivities = dataset.prevActivities.map((a, idx) => ({
+    id: generateId(`act_prev_${idx}`),
+    ...a,
+    createdAt: Date.now() - 86400000 * 300 - idx * 60000,
+    updatedAt: Date.now() - 86400000 * 300 - idx * 60000,
+  }));
+
+  const publicSnapshot = computeAnonymousPublicRecords({
+    workspace: demoWorkspace,
+    activeYear: activeYearObj,
+    students: activeStudents,
+    activities: activeActivities,
+  });
+
+  const publicRecordsByCode = {};
+  if (publicSnapshot && demoWorkspace.publicRecordsCode) {
+    publicRecordsByCode[demoWorkspace.publicRecordsCode] = {
+      ...publicSnapshot,
+      accessCode: demoWorkspace.publicRecordsCode,
+      updatedAt: Date.now(),
+    };
+  }
 
   return {
     users: [
       {
         uid: "demo-admin",
-        email: "ddprophoto@gmail.com",
-        displayName: "Super Admin (Demo)",
+        email: "coach.rivera.demo@menifeeusd.org",
+        displayName: "Coach Rivera (Demo)",
         disabled: false,
         lastLoginAt: Date.now(),
       },
       {
-        uid: "demo-teacher-2",
-        email: "coach.martinez@menifeeusd.org",
-        displayName: "Coach Martinez",
+        uid: "sample-coach-alvarez",
+        email: "coach.alvarez.sample@example.edu",
+        displayName: "Coach Alvarez (Sample)",
         disabled: false,
         lastLoginAt: Date.now() - 3600000,
       },
     ],
-    workspaces: [
-      {
-        id: ws1Id,
-        name: "Menifee Valley Middle School",
-        schoolName: "Menifee Valley Middle School",
-        ownerUid: "demo-admin",
-        teacherUids: ["demo-admin", "demo-teacher-2"],
-        suspendedUids: [],
-        teacherEmails: {
-          "demo-admin": "ddprophoto@gmail.com",
-          "demo-teacher-2": "coach.martinez@menifeeusd.org",
-        },
-        teacherNames: {
-          "demo-admin": "Coach Cross",
-          "demo-teacher-2": "Coach Martinez",
-        },
-        pendingTeacherEmails: [],
-        joinCode: "DEMO26",
-        publicRecordsEnabled: true,
-        publicRecordsCode: "MVMSPE",
-        publicRecordsHiddenTeacherUids: [],
-        historicalRecords: [
-          {
-            id: "hrec_demo_1",
-            exerciseId: "mile",
-            exerciseName: "Mile Run",
-            activityType: "time",
-            unit: "time",
-            gender: "Female",
-            value: 375000,
-            display: "06:15.0",
-            yearLabel: "2022-2023",
-            note: "8th Grade",
-            createdAt: Date.now() - 86400000 * 100,
-          },
-          {
-            id: "hrec_demo_2",
-            exerciseId: "curlups",
-            exerciseName: "Curl-Ups",
-            activityType: "count",
-            unit: "reps",
-            gender: "Overall",
-            value: 72,
-            display: "72 reps",
-            yearLabel: "2023-2024",
-            note: "",
-            createdAt: Date.now() - 86400000 * 90,
-          },
-        ],
-        themeColor: "#0f4c81",
-        logoDataUrl: "",
-        exercises: DEFAULT_EXERCISES,
-        createdAt: Date.now(),
-      },
-      {
-        id: ws2Id,
-        name: "Bell Mountain Middle School",
-        schoolName: "Bell Mountain Middle School",
-        ownerUid: "demo-teacher-2",
-        teacherUids: ["demo-teacher-2"],
-        suspendedUids: [],
-        teacherEmails: { "demo-teacher-2": "coach.martinez@menifeeusd.org" },
-        teacherNames: { "demo-teacher-2": "Coach Martinez" },
-        pendingTeacherEmails: [],
-        joinCode: "BELL26",
-        publicRecordsEnabled: false,
-        publicRecordsCode: "BELLPE",
-        publicRecordsHiddenTeacherUids: [],
-        themeColor: "#065f46",
-        logoDataUrl: "",
-        exercises: DEFAULT_EXERCISES,
-        createdAt: Date.now() - 86400000,
-      },
-    ],
+    workspaces: [demoWorkspace],
     schoolYearsByWorkspace: {
-      [ws1Id]: [
-        {
-          id: year1Id,
-          label: yearLabel,
-          name: `${yearLabel} PE Classes`,
-          archived: false,
-          periods: createDefaultPeriods(),
-          fitnessTests: [
-            { id: "ft_demo_fall", name: "Fall Fitness Test", createdAt: Date.now() - 86400000 * 60 },
-            { id: "ft_demo_winter", name: "Winter Fitness Test", createdAt: Date.now() - 86400000 * 20 },
-          ],
-          createdAt: Date.now(),
-        },
-      ],
-      [ws2Id]: [
-        {
-          id: year2Id,
-          label: yearLabel,
-          name: `${yearLabel} PE Classes`,
-          archived: false,
-          periods: createDefaultPeriods(),
-          fitnessTests: [
-            { id: "ft_demo_fall", name: "Fall Fitness Test", createdAt: Date.now() - 86400000 * 60 },
-            { id: "ft_demo_winter", name: "Winter Fitness Test", createdAt: Date.now() - 86400000 * 20 },
-          ],
-          createdAt: Date.now(),
-        },
-      ],
+      [ws1Id]: [activeYearObj, prevYearObj],
     },
     studentsByYear: {
-      [year1Id]: sampleStudentsWs1,
-      [year2Id]: [],
+      [activeYrId]: activeStudents,
+      [prevYrId]: prevStudents,
     },
     activitiesByYear: {
-      [year1Id]: sampleActivitiesWs1,
-      [year2Id]: [],
+      [activeYrId]: activeActivities,
+      [prevYrId]: prevActivities,
     },
     reportBatchesByWorkspace: {
       [ws1Id]: [],
-      [ws2Id]: [],
     },
-    accountRequests: [
-      {
-        id: "demo-req-1",
-        fullName: "Coach Rivera",
-        schoolName: "Menifee Valley Middle School",
-        email: "crivera@menifeeusd.org",
-        status: "pending",
-        createdAt: Date.now() - 3600000 * 2,
-      },
-    ],
-    feedback: [
-      {
-        id: "demo-fb-1",
-        appName: "Menifee-Fit",
-        category: "feature",
-        subject: "Add Sit & Reach default preset",
-        message:
-          "Would love a quick Sit & Reach preset with Left/Right inches similar to Shoulder Stretch!",
-        contactEmail: "coach.martinez@menifeeusd.org",
-        userId: "demo-teacher-2",
-        userName: "Coach Martinez",
-        userRole: "teacher",
-        workspaceId: ws1Id,
-        schoolName: "Menifee Valley Middle School",
-        currentTab: "activities",
-        status: "open",
-        userAgent: "",
-        createdAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-      },
-    ],
+    publicRecordsByCode,
+    accountRequests: [],
+    feedback: [],
   };
 }
 
