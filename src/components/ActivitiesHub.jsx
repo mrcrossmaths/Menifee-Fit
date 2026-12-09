@@ -90,6 +90,7 @@ export default function ActivitiesHub({
   // Filter saved activities list
   const [filterExerciseId, setFilterExerciseId] = useState("ALL");
   const [filterTestId, setFilterTestId] = useState("ALL");
+  const [collapsedTestGroups, setCollapsedTestGroups] = useState({});
 
   const fitnessTests = useMemo(
     () => (Array.isArray(activeYear?.fitnessTests) ? activeYear.fitnessTests : []),
@@ -214,6 +215,87 @@ export default function ActivitiesHub({
       return true;
     });
   }, [scopedActivities, selectedPeriod, filterExerciseId, filterTestId]);
+
+  // Group filtered period activities by Fitness Test Name (sorted A–Z, with 1-Off Activities at the end)
+  const groupedPeriodActivities = useMemo(() => {
+    const groupsMap = new Map();
+    const testNameById = new Map(
+      fitnessTests.map((ft) => [ft.id, String(ft.name || "").trim()])
+    );
+
+    periodActivities.forEach((act) => {
+      const hasTest = Boolean(act.fitnessTestId || act.fitnessTestName);
+      const resolvedTestName = hasTest
+        ? testNameById.get(act.fitnessTestId) ||
+          String(act.fitnessTestName || "").trim() ||
+          "Fitness Test"
+        : "Standalone 1-Off Activities";
+      const key = hasTest
+        ? `test:${act.fitnessTestId || resolvedTestName.toLowerCase()}`
+        : "__ONEOFF__";
+
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          isOneOff: !hasTest,
+          label: resolvedTestName,
+          activities: [],
+          inProgressCount: 0,
+        });
+      }
+      const bucket = groupsMap.get(key);
+      bucket.activities.push(act);
+      if (act.status !== "completed") {
+        bucket.inProgressCount += 1;
+      }
+    });
+
+    const groups = Array.from(groupsMap.values());
+    groups.sort((a, b) => {
+      if (a.isOneOff !== b.isOneOff) return a.isOneOff ? 1 : -1;
+      return a.label.localeCompare(b.label, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      });
+    });
+
+    groups.forEach((g) => {
+      g.activities.sort((a, b) => {
+        const dA = String(a.date || "");
+        const dB = String(b.date || "");
+        if (dA !== dB) return dB.localeCompare(dA);
+        return String(a.title || "").localeCompare(String(b.title || ""), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      });
+    });
+
+    return groups;
+  }, [periodActivities, fitnessTests]);
+
+  const allGroupsCollapsed =
+    groupedPeriodActivities.length > 0 &&
+    groupedPeriodActivities.every((g) => Boolean(collapsedTestGroups[g.key]));
+
+  const toggleGroupCollapsed = (groupKey) => {
+    setCollapsedTestGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  };
+
+  const toggleAllGroupsCollapsed = () => {
+    if (allGroupsCollapsed) {
+      setCollapsedTestGroups({});
+    } else {
+      const next = {};
+      groupedPeriodActivities.forEach((g) => {
+        next[g.key] = true;
+      });
+      setCollapsedTestGroups(next);
+    }
+  };
 
   const openActivity = useMemo(
     () => (activities || []).find((a) => a.id === openActivityId) || null,
@@ -1096,6 +1178,15 @@ export default function ActivitiesHub({
             {currentPeriodConfig.label} Activities ({periodActivities.length})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
+            {groupedPeriodActivities.length > 1 && (
+              <button
+                type="button"
+                onClick={toggleAllGroupsCollapsed}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
+              >
+                {allGroupsCollapsed ? "Expand All" : "Collapse All"}
+              </button>
+            )}
             <select
               aria-label="Filter by Fitness Test"
               value={filterTestId}
@@ -1130,116 +1221,170 @@ export default function ActivitiesHub({
             No activities recorded for {currentPeriodConfig.label} yet. Create one above to begin capturing FitnessGram scores.
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
-            {periodActivities.map((act) => {
-              const total = Array.isArray(act.studentIds)
-                ? act.studentIds.length
-                : 0;
-              const recorded = countRecordedScores(act);
-              const isBeingEdited = editingActivity?.id === act.id;
-
+          <div className="divide-y divide-slate-200">
+            {groupedPeriodActivities.map((group) => {
+              const isCollapsed = Boolean(collapsedTestGroups[group.key]);
               return (
-                <div
-                  key={act.id}
-                  className={`p-4 transition flex flex-wrap items-center justify-between gap-3 ${
-                    isBeingEdited ? "bg-sky-50/70" : "hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-[17px] text-slate-900">
-                        {act.title}
+                <div key={group.key}>
+                  {/* Collapsible Fitness Test Section Header */}
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleGroupCollapsed(group.key)}
+                    className={`w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left transition ${
+                      group.isOneOff
+                        ? "bg-slate-50 hover:bg-slate-100/90"
+                        : "bg-violet-50/70 hover:bg-violet-100/70"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`inline-flex items-center justify-center w-5 h-5 rounded-md text-xs font-bold shrink-0 transition-transform ${
+                          group.isOneOff
+                            ? "bg-slate-200 text-slate-700"
+                            : "bg-violet-200/80 text-violet-900"
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {isCollapsed ? "▸" : "▾"}
                       </span>
                       <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                          act.activityType === "time"
-                            ? "bg-indigo-100 text-indigo-800"
-                            : "bg-sky-100 text-sky-800"
+                        className={`text-sm font-extrabold truncate ${
+                          group.isOneOff ? "text-slate-800" : "text-violet-950"
                         }`}
                       >
-                        {act.activityType === "time" ? "Timed" : "Count"}
+                        {group.isOneOff ? `⚡ ${group.label}` : `📋 ${group.label}`}
                       </span>
                       <span
-                        className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                          act.status === "completed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                          group.isOneOff
+                            ? "bg-slate-200/80 text-slate-700"
+                            : "bg-violet-200/70 text-violet-900"
                         }`}
                       >
-                        {act.status === "completed" ? "Completed" : "In Progress"}
+                        {group.activities.length}{" "}
+                        {group.activities.length === 1 ? "activity" : "activities"}
                       </span>
-                      {act.fitnessTestId ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-100 text-violet-900">
-                          📋{" "}
-                          {fitnessTests.find((ft) => ft.id === act.fitnessTestId)
-                            ?.name ||
-                            act.fitnessTestName ||
-                            "Fitness Test"}
+                      {group.inProgressCount > 0 ? (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 shrink-0">
+                          {group.inProgressCount} In Progress
                         </span>
                       ) : (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                          1-Off
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
+                          Completed
                         </span>
                       )}
                     </div>
-                    {act.description && (
-                      <p className="text-xs text-slate-600">
-                        {act.description}
-                      </p>
-                    )}
-                    <div className="text-xs text-slate-500">
-                      {act.date} • {act.exerciseName}
-                      {act.teacherUid || act.teacherName
-                        ? ` • ${getTeacherLabel(
-                            workspace,
-                            act.teacherUid,
-                            act.teacherName
-                          )}`
-                        : ""}{" "}
-                      •{" "}
-                      <strong>
-                        {recorded} / {total}
-                      </strong>{" "}
-                      recorded
-                    </div>
-                  </div>
+                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                      {isCollapsed ? "Click to expand" : "Click to collapse"}
+                    </span>
+                  </button>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditActivity(act)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOpenActivityId(act.id)}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
-                    >
-                      Open / Record
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          confirm(
-                            `Delete activity "${act.title}" and all its recorded scores?`
-                          )
-                        ) {
-                          deleteActivity(
-                            workspace.id,
-                            activeYear.id,
-                            act.id,
-                            demoMode
-                          );
-                        }
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg text-xs text-red-600 hover:bg-red-50 font-semibold"
-                    >
-                      Delete
-                    </button>
-                  </div>
+                  {!isCollapsed && (
+                    <div className="divide-y divide-slate-100 border-t border-slate-100">
+                      {group.activities.map((act) => {
+                        const total = Array.isArray(act.studentIds)
+                          ? act.studentIds.length
+                          : 0;
+                        const recorded = countRecordedScores(act);
+                        const isBeingEdited = editingActivity?.id === act.id;
+
+                        return (
+                          <div
+                            key={act.id}
+                            className={`p-4 pl-6 transition flex flex-wrap items-center justify-between gap-3 ${
+                              isBeingEdited ? "bg-sky-50/70" : "hover:bg-slate-50"
+                            }`}
+                          >
+                            <div className="space-y-1 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-[17px] text-slate-900">
+                                  {act.title}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                    act.activityType === "time"
+                                      ? "bg-indigo-100 text-indigo-800"
+                                      : "bg-sky-100 text-sky-800"
+                                  }`}
+                                >
+                                  {act.activityType === "time" ? "Timed" : "Count"}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                                    act.status === "completed"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {act.status === "completed"
+                                    ? "Completed"
+                                    : "In Progress"}
+                                </span>
+                              </div>
+                              {act.description && (
+                                <p className="text-xs text-slate-600">
+                                  {act.description}
+                                </p>
+                              )}
+                              <div className="text-xs text-slate-500">
+                                {act.date} • {act.exerciseName}
+                                {act.teacherUid || act.teacherName
+                                  ? ` • ${getTeacherLabel(
+                                      workspace,
+                                      act.teacherUid,
+                                      act.teacherName
+                                    )}`
+                                  : ""}{" "}
+                                •{" "}
+                                <strong>
+                                  {recorded} / {total}
+                                </strong>{" "}
+                                recorded
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditActivity(act)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setOpenActivityId(act.id)}
+                                className="px-3.5 py-1.5 rounded-lg bg-[#0f4c81] hover:bg-[#0c3e69] text-white text-xs font-bold"
+                              >
+                                Open / Record
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    confirm(
+                                      `Delete activity "${act.title}" and all its recorded scores?`
+                                    )
+                                  ) {
+                                    deleteActivity(
+                                      workspace.id,
+                                      activeYear.id,
+                                      act.id,
+                                      demoMode
+                                    );
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg text-xs text-red-600 hover:bg-red-50 font-semibold"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}
