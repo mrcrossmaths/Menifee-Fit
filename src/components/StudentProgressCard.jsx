@@ -1,6 +1,6 @@
 import { normalizeGender } from "../lib/formatters";
 
-function LevelBadge({ level }) {
+function LevelBadge({ level, compact = false }) {
   if (!level || !level.label || level.tier === "none") {
     return <span className="text-slate-400">—</span>;
   }
@@ -12,7 +12,11 @@ function LevelBadge({ level }) {
       : "bg-amber-100 text-amber-900 border border-amber-200";
   return (
     <span
-      className={`report-badge inline-block font-bold px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap ${cls}`}
+      className={`report-badge inline-block font-bold rounded-full leading-tight ${
+        compact
+          ? "px-1.5 py-0.5 text-[10px] whitespace-normal text-center"
+          : "px-2 py-0.5 text-[10px] whitespace-nowrap"
+      } ${cls}`}
     >
       {level.label}
     </span>
@@ -158,47 +162,65 @@ export default function StudentProgressCard({
             </table>
           </div>
         </div>
-      ) : isMultiTest ? (
+      ) : isMultiTest ? (() => {
+        const testCount = Math.max(1, testComparison.tests.length);
+        const exPct = testCount >= 4 ? 14 : 16;
+        const diffPct = testCount >= 4 ? 14 : 16;
+        const lvlPct = testCount >= 4 ? 14 : 17;
+        const testPct = (100 - exPct - diffPct - lvlPct) / testCount;
+        return (
         <div className="space-y-2">
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
             Multi-Test Progression &amp; Comparison ({schoolYearLabel})
           </h3>
-          <div className="report-table-wrap overflow-x-auto border border-slate-200 rounded-xl">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="report-table-wrap border border-slate-200 rounded-xl overflow-hidden">
+            <table className="report-multitest-table w-full table-fixed text-left border-collapse text-xs">
+              <colgroup>
+                <col style={{ width: `${exPct}%` }} />
+                {testComparison.tests.map((t) => (
+                  <col key={t.id} style={{ width: `${testPct}%` }} />
+                ))}
+                <col style={{ width: `${diffPct}%` }} />
+                <col style={{ width: `${lvlPct}%` }} />
+              </colgroup>
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
-                  <th className="py-2 px-3">Exercise</th>
+                  <th className="py-2 px-2 break-words align-bottom">Exercise</th>
                   {testComparison.tests.map((t) => (
-                    <th key={t.id} className="py-2 px-3 whitespace-nowrap print:whitespace-normal">
+                    <th key={t.id} className="py-2 px-2 break-words align-bottom leading-tight">
                       {t.name}
                     </th>
                   ))}
-                  <th className="py-2 px-3">Progression / Diff</th>
-                  <th className="py-2 px-3">Current Level</th>
+                  <th className="py-2 px-2 break-words align-bottom leading-tight">
+                    Progression
+                  </th>
+                  <th className="py-2 px-2 break-words align-bottom leading-tight">
+                    Current Level
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {testComparison.rows.map((row) => (
                   <tr key={row.exerciseId}>
-                    <td className="py-2 px-3 font-bold text-slate-900">
+                    <td className="py-2 px-2 font-bold text-slate-900 break-words">
                       {row.exerciseName}
                     </td>
                     {row.byTest.map((cell) => (
                       <td
                         key={cell.testId}
-                        className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap print:whitespace-normal"
+                        className="py-2 px-2 font-mono text-slate-800 break-words"
                       >
-                        <div className="font-bold">{cell.displayScore}</div>
+                        <div className="font-bold leading-tight">{cell.displayScore}</div>
                         {cell.date && (
-                          <div className="report-date-sub text-[10px] text-slate-400 font-sans">
+                          <div className="report-date-sub text-[10px] text-slate-400 font-sans mt-0.5">
                             {cell.date}
                           </div>
                         )}
                       </td>
                     ))}
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-2 break-words">
                       <span
-                        className={`report-badge inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap ${
+                        className={`report-badge inline-block font-semibold px-1.5 py-0.5 rounded-full text-[10.5px] leading-tight whitespace-normal ${
                           row.improved === true
                             ? "bg-emerald-100 text-emerald-800"
                             : row.improved === false
@@ -209,8 +231,8 @@ export default function StudentProgressCard({
                         {row.deltaDisplay}
                       </span>
                     </td>
-                    <td className="py-2 px-3">
-                      <LevelBadge level={row.latestLevel} />
+                    <td className="py-2 px-2 break-words">
+                      <LevelBadge level={row.latestLevel} compact />
                     </td>
                   </tr>
                 ))}
@@ -218,7 +240,8 @@ export default function StudentProgressCard({
             </table>
           </div>
         </div>
-      ) : (
+        );
+      })() : (
         <div className="space-y-2">
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
             FitnessGram &amp; PE Performance Summary ({schoolYearLabel})

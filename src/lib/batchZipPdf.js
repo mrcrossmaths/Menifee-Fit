@@ -55,12 +55,19 @@ function drawLevelPill(doc, level, x, y, maxWidth) {
       : [146, 64, 14];
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  const textW = Math.min(doc.getTextWidth(text) + 10, maxWidth - 4);
+  doc.setFontSize(7);
+  const availW = Math.max(30, maxWidth - 6);
+  const lines = doc.splitTextToSize(text, availW - 6);
+  const longest = Math.max(
+    ...lines.map((ln) => doc.getTextWidth(ln)),
+    16
+  );
+  const pillW = Math.min(longest + 8, availW);
+  const pillH = lines.length > 1 ? 6 + lines.length * 8.5 : 13;
   doc.setFillColor(bg[0], bg[1], bg[2]);
-  doc.roundedRect(x + 2, y + 3, textW, 13, 4, 4, "F");
+  doc.roundedRect(x + 2, y + 3, pillW, pillH, 3.5, 3.5, "F");
   doc.setTextColor(fg[0], fg[1], fg[2]);
-  doc.text(text, x + 7, y + 12, { maxWidth: textW - 8 });
+  doc.text(lines, x + 6, y + 11.2);
 }
 
 function renderStudentPdfBlob(jsPDFCtor, snapshot, meta) {
@@ -284,13 +291,10 @@ function renderStudentPdfBlob(jsPDFCtor, snapshot, meta) {
     });
   } else if (isMultiTest) {
     const tests = testComparison.tests || [];
-    const exW = 115;
-    const diffW = 90;
-    const lvlW = 95;
-    const testW = Math.max(
-      55,
-      Math.floor((contentW - exW - diffW - lvlW) / Math.max(1, tests.length))
-    );
+    const exW = tests.length >= 4 ? 80 : 90;
+    const diffW = tests.length >= 4 ? 76 : 84;
+    const lvlW = tests.length >= 4 ? 78 : 88;
+    const testW = Math.floor((contentW - exW - diffW - lvlW) / Math.max(1, tests.length));
     const cols = [
       { label: "Exercise", w: exW },
       ...tests.map((t) => ({ label: t.name, w: testW })),
@@ -299,9 +303,30 @@ function renderStudentPdfBlob(jsPDFCtor, snapshot, meta) {
     ];
     drawTableHeader(cols);
 
+    const fontSize = tests.length >= 3 ? 7.2 : 8;
     (testComparison.rows || []).forEach((row, idx) => {
-      const rowH = tests.length >= 3 ? 25 : 21;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(fontSize);
+      const exLines = doc.splitTextToSize(pdfSafeText(row.exerciseName), exW - 6);
+      const cellLinesArr = (row.byTest || []).map((cell) =>
+        doc.splitTextToSize(pdfSafeText(cell.displayScore || "-"), testW - 6)
+      );
+      const diffLines = doc.splitTextToSize(pdfSafeText(row.deltaDisplay || "-"), diffW - 6);
+      const lvlColW = cols[cols.length - 1].w;
+      const lvlText = row.latestLevel?.label ? pdfSafeText(row.latestLevel.label) : "-";
+      doc.setFontSize(7);
+      const lvlLines = doc.splitTextToSize(lvlText, Math.max(24, lvlColW - 12));
+
+      const maxLineCount = Math.max(
+        1,
+        exLines.length,
+        diffLines.length,
+        lvlLines.length,
+        ...cellLinesArr.map((l) => l.length)
+      );
+      const rowH = Math.max(20, 8 + maxLineCount * 9.5);
       ensurePageSpace(rowH + 4);
+
       if (idx % 2 === 1) {
         doc.setFillColor(248, 250, 252);
         doc.rect(margin, y, contentW, rowH, "F");
@@ -311,32 +336,28 @@ function renderStudentPdfBlob(jsPDFCtor, snapshot, meta) {
 
       let cx = margin;
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(tests.length >= 3 ? 7.5 : 8);
+      doc.setFontSize(fontSize);
       doc.setTextColor(15, 23, 42);
-      doc.text(pdfSafeText(row.exerciseName), cx + 4, y + 12, { maxWidth: exW - 6 });
+      doc.text(exLines, cx + 3, y + 11.5);
       cx += exW;
 
-      (row.byTest || []).forEach((cell) => {
+      cellLinesArr.forEach((lines) => {
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(tests.length >= 3 ? 7.2 : 8);
+        doc.setFontSize(fontSize);
         doc.setTextColor(30, 41, 59);
-        doc.text(pdfSafeText(cell.displayScore || "-"), cx + 4, y + 12, {
-          maxWidth: testW - 6,
-        });
+        doc.text(lines, cx + 3, y + 11.5);
         cx += testW;
       });
 
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(tests.length >= 3 ? 7.5 : 8);
+      doc.setFontSize(fontSize);
       if (row.improved === true) doc.setTextColor(6, 95, 70);
       else if (row.improved === false) doc.setTextColor(146, 64, 14);
       else doc.setTextColor(148, 163, 184);
-      doc.text(pdfSafeText(row.deltaDisplay || "-"), cx + 4, y + 12, {
-        maxWidth: diffW - 6,
-      });
+      doc.text(diffLines, cx + 3, y + 11.5);
       cx += diffW;
 
-      drawLevelPill(doc, row.latestLevel, cx, y + (rowH - 20) / 2, cols[cols.length - 1].w);
+      drawLevelPill(doc, row.latestLevel, cx, y + 1, lvlColW);
       y += rowH;
     });
   } else {
