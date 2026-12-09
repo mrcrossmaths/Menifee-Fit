@@ -79,13 +79,13 @@ export default function BatchReportViewer({
   const snapshots = Array.isArray(batch.snapshots) ? batch.snapshots : [];
 
   return (
-    <div className="min-h-screen bg-slate-100 py-5 px-4">
+    <div className="batch-print-root min-h-screen bg-slate-100 py-5 px-4">
       {/* Sticky Print Control Bar (hidden when printing) */}
       <div className="max-w-4xl mx-auto mb-5 bg-slate-900 text-white rounded-2xl p-4 shadow-md flex flex-wrap items-center justify-between gap-3 no-print sticky top-3 z-20">
         <div>
           <div className="text-[11px] uppercase tracking-wider font-bold text-sky-300">
             Batch Student Progress Report ({snapshots.length} student
-            {snapshots.length === 1 ? "" : "s"} • 1 Page Per Student)
+            {snapshots.length === 1 ? "" : "s"} • US Letter • 1 Page Per Student • Ink-Saving Print)
           </div>
           <div className="text-sm font-bold">{batch.reportTitle}</div>
           <div className="text-xs text-slate-300">
@@ -114,7 +114,7 @@ export default function BatchReportViewer({
       </div>
 
       {/* 1-Student-Per-Page Print Stack */}
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="batch-print-stack max-w-4xl mx-auto space-y-6">
         {snapshots.map((snap, idx) => (
           <StudentProgressCard
             key={snap?.student?.id || idx}

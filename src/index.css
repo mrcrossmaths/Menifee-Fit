@@ -47,41 +47,197 @@ body {
 
 @media print {
   @page {
-    size: portrait;
-    margin: 0.45in;
+    size: letter portrait;
+    margin: 0.35in;
   }
 
-  body,
-  .demo-mode-bg {
+  html,
+  body {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
     background: #ffffff !important;
+    background-color: #ffffff !important;
     background-image: none !important;
     color: #000000 !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    font-size: 8.5pt !important;
+    line-height: 1.18 !important;
+    -webkit-print-color-adjust: economy;
+    print-color-adjust: economy;
+  }
+
+  .demo-mode-bg,
+  .print-main,
+  .batch-print-root,
+  .batch-print-stack {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    min-height: 0 !important;
+  }
+
+  .batch-print-stack > * + * {
+    margin-top: 0 !important;
   }
 
   .no-print {
     display: none !important;
   }
 
-  .print-sheet {
-    border: none !important;
+  /* Strip all background graphics, color fills, shadows, and decorative rounding */
+  .print-sheet,
+  .print-sheet *,
+  .report-page,
+  .report-page * {
+    background: transparent !important;
+    background-color: transparent !important;
+    background-image: none !important;
     box-shadow: none !important;
-    padding: 0 !important;
-    width: 100% !important;
+    text-shadow: none !important;
+    color: #000000 !important;
   }
 
-  .report-page {
-    break-after: page;
-    page-break-after: always;
-    box-shadow: none !important;
+  .print-sheet {
     border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  /* Standard US Letter (8.5in x 11in) clean single-student-per-page sheet */
+  .report-page {
+    width: 100% !important;
+    max-width: none !important;
+    border: none !important;
+    border-radius: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    break-after: page;
+    page-break-after: always;
+    font-size: 8.5pt !important;
+    line-height: 1.18 !important;
   }
 
   .report-page:last-child {
-    break-after: auto;
-    page-break-after: auto;
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  .report-page > * + * {
+    margin-top: 5.5pt !important;
+  }
+
+  .report-page .report-header {
+    padding-bottom: 4pt !important;
+    border-bottom: 1.5pt solid #000000 !important;
+    gap: 6pt !important;
+  }
+
+  .report-page .report-header img {
+    width: 30pt !important;
+    height: 30pt !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    filter: grayscale(100%);
+  }
+
+  .report-page .report-header h2 {
+    font-size: 12pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .report-page .report-meta-grid {
+    display: grid !important;
+    grid-template-columns: 2fr 1fr 1.4fr !important;
+    gap: 5pt !important;
+    padding: 4pt 7pt !important;
+    border: 0.75pt solid #555555 !important;
+    border-radius: 0 !important;
+    font-size: 8pt !important;
+  }
+
+  .report-page .report-meta-grid .report-student-name {
+    font-size: 10.5pt !important;
+  }
+
+  .report-page h3 {
+    font-size: 7.5pt !important;
+    margin-bottom: 2.5pt !important;
+  }
+
+  .report-page .report-table-wrap {
+    overflow: visible !important;
+    border: 0.75pt solid #555555 !important;
+    border-radius: 0 !important;
+  }
+
+  .report-page table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 7.8pt !important;
+  }
+
+  .report-page thead tr {
+    border-bottom: 1pt solid #000000 !important;
+  }
+
+  .report-page th {
+    padding: 2.2pt 4pt !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+    border-bottom: 1pt solid #000000 !important;
+    white-space: normal !important;
+  }
+
+  .report-page td {
+    padding: 2pt 4pt !important;
+    border-bottom: 0.5pt solid #cccccc !important;
+    vertical-align: middle !important;
+  }
+
+  .report-page tbody tr:last-child td {
+    border-bottom: none !important;
+  }
+
+  .report-page tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Dates already appear in the Activity Log below; hide duplicate sub-dates in summary cells to keep 1 page per student */
+  .report-page .report-date-sub {
+    display: none !important;
+  }
+
+  .report-page .report-badge {
+    border: 0.6pt solid #555555 !important;
+    border-radius: 2pt !important;
+    padding: 0.5pt 3.5pt !important;
+    font-size: 7pt !important;
+    font-weight: 700 !important;
+  }
+
+  .report-page .report-activity-log table {
+    font-size: 7.2pt !important;
+  }
+
+  .report-page .report-activity-log th,
+  .report-page .report-activity-log td {
+    padding: 1.4pt 3.5pt !important;
+    line-height: 1.15 !important;
+  }
+
+  .report-page .report-footer {
+    padding-top: 4pt !important;
+    border-top: 0.75pt solid #555555 !important;
+    font-size: 7.5pt !important;
   }
 }

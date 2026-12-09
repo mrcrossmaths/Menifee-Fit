@@ -12,7 +12,7 @@ function LevelBadge({ level }) {
       : "bg-amber-100 text-amber-900 border border-amber-200";
   return (
     <span
-      className={`inline-block font-bold px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap ${cls}`}
+      className={`report-badge inline-block font-bold px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap ${cls}`}
     >
       {level.label}
     </span>
@@ -47,7 +47,7 @@ export default function StudentProgressCard({
     <article className="report-page bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5 text-slate-900">
       {/* Branded Report Header */}
       <div
-        className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2"
+        className="report-header flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2"
         style={{ borderColor: themeColor }}
       >
         <div className="flex items-center gap-3.5">
@@ -84,12 +84,12 @@ export default function StudentProgressCard({
       </div>
 
       {/* Student Metadata Banner */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs">
+      <div className="report-meta-grid grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs">
         <div className="col-span-2 sm:col-span-2">
           <div className="text-[10px] font-bold uppercase text-slate-400">
             Student Name
           </div>
-          <div className="text-base font-extrabold text-slate-900">
+          <div className="report-student-name text-base font-extrabold text-slate-900">
             {student.firstName} {student.lastName}
           </div>
         </div>
@@ -124,7 +124,7 @@ export default function StudentProgressCard({
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
             {testComparison.tests[0]?.name} Results ({schoolYearLabel})
           </h3>
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="report-table-wrap overflow-x-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
@@ -163,13 +163,13 @@ export default function StudentProgressCard({
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
             Multi-Test Progression &amp; Comparison ({schoolYearLabel})
           </h3>
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="report-table-wrap overflow-x-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
                   <th className="py-2 px-3">Exercise</th>
                   {testComparison.tests.map((t) => (
-                    <th key={t.id} className="py-2 px-3 whitespace-nowrap">
+                    <th key={t.id} className="py-2 px-3 whitespace-nowrap print:whitespace-normal">
                       {t.name}
                     </th>
                   ))}
@@ -186,11 +186,11 @@ export default function StudentProgressCard({
                     {row.byTest.map((cell) => (
                       <td
                         key={cell.testId}
-                        className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap"
+                        className="py-2 px-3 font-mono text-slate-800 whitespace-nowrap print:whitespace-normal"
                       >
                         <div className="font-bold">{cell.displayScore}</div>
                         {cell.date && (
-                          <div className="text-[10px] text-slate-400 font-sans">
+                          <div className="report-date-sub text-[10px] text-slate-400 font-sans">
                             {cell.date}
                           </div>
                         )}
@@ -198,7 +198,7 @@ export default function StudentProgressCard({
                     ))}
                     <td className="py-2 px-3">
                       <span
-                        className={`inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap ${
+                        className={`report-badge inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap ${
                           row.improved === true
                             ? "bg-emerald-100 text-emerald-800"
                             : row.improved === false
@@ -223,7 +223,7 @@ export default function StudentProgressCard({
           <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
             FitnessGram &amp; PE Performance Summary ({schoolYearLabel})
           </h3>
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="report-table-wrap overflow-x-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase">
@@ -266,7 +266,7 @@ export default function StudentProgressCard({
                     </td>
                     <td className="py-2 px-3">
                       <span
-                        className={`inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] ${
+                        className={`report-badge inline-block font-semibold px-2 py-0.5 rounded-full text-[11px] ${
                           ex.improved === true
                             ? "bg-emerald-100 text-emerald-800"
                             : ex.improved === false
@@ -289,7 +289,7 @@ export default function StudentProgressCard({
       )}
 
       {/* Activity Attempt History */}
-      <div className="space-y-2">
+      <div className="report-activity-log space-y-2">
         <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
           Recorded Activity Log ({timeline.length} entries)
         </h3>
@@ -298,7 +298,7 @@ export default function StudentProgressCard({
             No activities recorded for this student in this selection yet.
           </p>
         ) : (
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="report-table-wrap overflow-x-auto border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
@@ -338,7 +338,7 @@ export default function StudentProgressCard({
       </div>
 
       {/* Footer / Teacher Notes */}
-      <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-500">
+      <div className="report-footer pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 text-[11px] text-slate-500">
         <div>Teacher Signature / Notes: _______________________________</div>
         <div>Menifee-Fit • {schoolYearLabel}</div>
       </div>
