@@ -5,10 +5,14 @@ import {
   updateWorkspace,
 } from "../lib/dataStore";
 import {
+  ACTIVITY_TYPE_OPTIONS,
   DEFAULT_EXERCISES,
   createDefaultPeriods,
+  formatActivityTypeBadge,
   generateId,
+  getDefaultUnitForActivityType,
   getSuggestedSchoolYearLabel,
+  normalizeActivityType,
 } from "../lib/defaults";
 import { formatDuration, parseTimeInputToMs } from "../lib/formatters";
 import { getWorkspaceHistoricalRecords } from "../lib/recordsUtils";
@@ -205,11 +209,8 @@ export default function ExercisesAndYearsManager({
         {
           id: generateId("ex"),
           name: cleanName,
-          defaultType: exDefaultType === "time" ? "time" : "count",
-          unit:
-            exDefaultType === "time"
-              ? "time"
-              : exUnit.trim() || "reps",
+          defaultType: normalizeActivityType(exDefaultType),
+          unit: getDefaultUnitForActivityType(exDefaultType, exUnit),
           category: "Custom",
           description: exDescription.trim(),
           isDefault: false,
@@ -676,13 +677,15 @@ export default function ExercisesAndYearsManager({
               onChange={(e) => {
                 const next = e.target.value;
                 setExDefaultType(next);
-                if (next === "time") setExUnit("time");
-                else if (exUnit === "time") setExUnit("reps");
+                setExUnit(getDefaultUnitForActivityType(next, exUnit));
               }}
               className="w-full border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white"
             >
-              <option value="count">Count / Score</option>
-              <option value="time">Timed (Stopwatch)</option>
+              {ACTIVITY_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
           <div className="sm:col-span-2">
@@ -691,8 +694,12 @@ export default function ExercisesAndYearsManager({
             </label>
             <input
               type="text"
-              disabled={exDefaultType === "time"}
-              value={exDefaultType === "time" ? "time" : exUnit}
+              disabled={exDefaultType !== "count"}
+              value={
+                exDefaultType === "count"
+                  ? exUnit
+                  : getDefaultUnitForActivityType(exDefaultType)
+              }
               onChange={(e) => setExUnit(e.target.value)}
               placeholder="reps, laps, inches"
               className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white disabled:bg-slate-100"
@@ -722,47 +729,54 @@ export default function ExercisesAndYearsManager({
         </form>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {exercises.map((ex) => (
-            <div
-              key={ex.id}
-              className="rounded-xl border border-slate-200 p-3.5 bg-white flex flex-col justify-between gap-2"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-bold text-sm text-slate-900">
-                    {ex.name}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${
-                      ex.defaultType === "time"
-                        ? "bg-indigo-100 text-indigo-800"
-                        : "bg-sky-100 text-sky-800"
-                    }`}
-                  >
-                    {ex.defaultType === "time" ? "Time" : `Count (${ex.unit || "score"})`}
-                  </span>
+          {exercises.map((ex) => {
+            const exType = normalizeActivityType(ex.defaultType, ex);
+            const badgeCls =
+              exType === "time"
+                ? "bg-indigo-100 text-indigo-800"
+                : exType === "count_1_9"
+                ? "bg-teal-100 text-teal-800"
+                : exType === "count_yn"
+                ? "bg-violet-100 text-violet-800"
+                : "bg-sky-100 text-sky-800";
+            return (
+              <div
+                key={ex.id}
+                className="rounded-xl border border-slate-200 p-3.5 bg-white flex flex-col justify-between gap-2"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-bold text-sm text-slate-900">
+                      {ex.name}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full shrink-0 ${badgeCls}`}
+                    >
+                      {formatActivityTypeBadge(ex.defaultType, ex.unit, ex)}
+                    </span>
+                  </div>
+                  {ex.description && (
+                    <p className="text-xs text-slate-500 mt-1">{ex.description}</p>
+                  )}
                 </div>
-                {ex.description && (
-                  <p className="text-xs text-slate-500 mt-1">{ex.description}</p>
-                )}
-              </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <span className="text-[11px] font-medium text-slate-400">
-                  {ex.isDefault ? "FitnessGram Default" : "Custom Exercise"}
-                </span>
-                {!ex.isDefault && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteExercise(ex)}
-                    className="text-xs text-red-600 hover:underline font-medium"
-                  >
-                    Delete
-                  </button>
-                )}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <span className="text-[11px] font-medium text-slate-400">
+                    {ex.isDefault ? "FitnessGram Default" : "Custom Exercise"}
+                  </span>
+                  {!ex.isDefault && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteExercise(ex)}
+                      className="text-xs text-red-600 hover:underline font-medium"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

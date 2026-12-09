@@ -25,6 +25,7 @@ import {
   generateJoinCode,
   getSuggestedSchoolYearLabel,
   isSuperAdminEmail,
+  normalizeActivityType,
 } from "./defaults";
 
 import {
@@ -1566,7 +1567,7 @@ export async function createActivity(
     exerciseId: activityPayload.exerciseId,
     exerciseName: activityPayload.exerciseName,
     unit: activityPayload.unit || "",
-    activityType: activityPayload.activityType === "time" ? "time" : "count",
+    activityType: normalizeActivityType(activityPayload.activityType, activityPayload),
     fitnessTestId: String(activityPayload.fitnessTestId || "").trim(),
     fitnessTestName: String(activityPayload.fitnessTestName || "").trim(),
     selectionMode: activityPayload.selectionMode || "all",

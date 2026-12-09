@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { saveActivityResults } from "../lib/dataStore";
+import { normalizeActivityType } from "../lib/defaults";
 import {
   formatDuration,
   normalizeGender,
@@ -15,19 +16,13 @@ export default function ActivityRunner({
   onEditActivity,
   demoMode = false,
 }) {
-  const isTimed = activity?.activityType === "time";
-  const isShoulderStretch =
-    activity?.exerciseId === "shoulder_stretch" ||
-    activity?.exerciseId === "shoulderstretch" ||
-    String(activity?.exerciseName || "")
-      .toLowerCase()
-      .includes("shoulder");
-  const isTrunkLift =
-    activity?.exerciseId === "trunk_lift" ||
-    activity?.exerciseId === "trunklift" ||
-    String(activity?.exerciseName || "")
-      .toLowerCase()
-      .includes("trunk");
+  const resolvedActivityType = normalizeActivityType(
+    activity?.activityType,
+    activity
+  );
+  const isTimed = resolvedActivityType === "time";
+  const isShoulderStretch = resolvedActivityType === "count_yn";
+  const isTrunkLift = resolvedActivityType === "count_1_9";
 
   // Local editable results map keyed by studentDocId
   const [resultsMap, setResultsMap] = useState(() => ({

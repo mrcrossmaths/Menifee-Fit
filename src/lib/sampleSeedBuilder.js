@@ -2,6 +2,7 @@ import {
   DEFAULT_EXERCISES,
   generateId,
   getSuggestedSchoolYearLabel,
+  normalizeActivityType,
 } from "./defaults.js";
 import { DEFAULT_FITNESS_STANDARDS } from "./fitnessStandards.js";
 
@@ -297,7 +298,7 @@ export function buildSampleTestSchoolDataset({
       exerciseId: ex.id,
       exerciseName: ex.name,
       unit: ex.unit || "",
-      activityType: ex.defaultType === "time" ? "time" : "count",
+      activityType: normalizeActivityType(ex.defaultType, ex),
       fitnessTestId,
       fitnessTestName,
       selectionMode: "all",

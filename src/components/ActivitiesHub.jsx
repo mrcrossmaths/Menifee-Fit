@@ -7,9 +7,13 @@ import {
   updateWorkspace,
 } from "../lib/dataStore";
 import {
+  ACTIVITY_TYPE_OPTIONS,
   DEFAULT_EXERCISES,
   PERIOD_NUMBERS,
+  formatActivityTypeBadge,
   generateId,
+  getDefaultUnitForActivityType,
+  normalizeActivityType,
 } from "../lib/defaults";
 import { getTodayIsoDate } from "../lib/formatters";
 import {
@@ -64,8 +68,8 @@ export default function ActivitiesHub({
 
   // Activity Builder Form State
   const [exerciseId, setExerciseId] = useState(exercises[0]?.id || "curlups");
-  const [activityType, setActivityType] = useState(
-    exercises[0]?.defaultType || "count"
+  const [activityType, setActivityType] = useState(() =>
+    normalizeActivityType(exercises[0]?.defaultType, exercises[0])
   );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -323,7 +327,7 @@ export default function ActivitiesHub({
     setEditingActivity(null);
     setReturnToRunnerId(null);
     setExerciseId(firstEx?.id || "curlups");
-    setActivityType(firstEx?.defaultType === "time" ? "time" : "count");
+    setActivityType(normalizeActivityType(firstEx?.defaultType, firstEx));
     setTitle("");
     setDescription("");
     setFitnessTestId("");
@@ -343,7 +347,7 @@ export default function ActivitiesHub({
     setReturnToRunnerId(fromRunner ? act.id : null);
     setEditingActivity(act);
     setExerciseId(act.exerciseId || exercises[0]?.id || "curlups");
-    setActivityType(act.activityType === "time" ? "time" : "count");
+    setActivityType(normalizeActivityType(act.activityType, act));
     setTitle(act.title || "");
     setDescription(act.description || "");
     setFitnessTestId(act.fitnessTestId || "");
@@ -395,7 +399,7 @@ export default function ActivitiesHub({
     if (isActivityTypeLocked) return;
     const found = exercises.find((ex) => ex.id === nextExId);
     if (found) {
-      setActivityType(found.defaultType === "time" ? "time" : "count");
+      setActivityType(normalizeActivityType(found.defaultType, found));
     }
   };
 
@@ -421,11 +425,12 @@ export default function ActivitiesHub({
     if (!clean) return;
     setSavingNewEx(true);
     try {
+      const normalizedNewType = normalizeActivityType(newExType);
       const createdEx = {
         id: generateId("ex"),
         name: clean,
-        defaultType: newExType === "time" ? "time" : "count",
-        unit: newExType === "time" ? "time" : newExUnit.trim() || "reps",
+        defaultType: normalizedNewType,
+        unit: getDefaultUnitForActivityType(normalizedNewType, newExUnit),
         category: "Custom",
         description: "",
         isDefault: false,
@@ -501,20 +506,18 @@ export default function ActivitiesHub({
     try {
       const ex = selectedExercise || exercises[0];
       const effectiveActivityType = isActivityTypeLocked
-        ? editingActivity.activityType === "time"
-          ? "time"
-          : "count"
-        : activityType === "time"
-        ? "time"
-        : "count";
+        ? normalizeActivityType(editingActivity.activityType, editingActivity)
+        : normalizeActivityType(activityType);
       const autoTitle = `${ex.name} — ${currentPeriodConfig.label}${
         selectionMode === "group" && selectedGroups.length > 0
           ? ` (${selectedGroups.join(", ")})`
           : ""
       }`;
       const finalTitle = title.trim() || autoTitle;
-      const finalUnit =
-        effectiveActivityType === "time" ? "time" : ex.unit || "reps";
+      const finalUnit = getDefaultUnitForActivityType(
+        effectiveActivityType,
+        ex.unit || "reps"
+      );
       const matchedTest = fitnessTests.find((t) => t.id === fitnessTestId);
       const finalTestId = matchedTest ? matchedTest.id : "";
       const finalTestName = matchedTest ? matchedTest.name : "";
@@ -551,9 +554,12 @@ export default function ActivitiesHub({
         return;
       }
 
-      // Shoulder Stretch defaults every student to Right Hand Over = Yes & Left Hand Over = Yes
+      // Count (Y/N) activities (including Shoulder Stretch) default every student to Right Hand Over = Yes & Left Hand Over = Yes
       const initialResults = {};
-      if (effectiveActivityType === "count" && isShoulderStretchExercise(ex)) {
+      if (
+        effectiveActivityType === "count_yn" ||
+        (effectiveActivityType === "count" && isShoulderStretchExercise(ex))
+      ) {
         const stuById = new Map(activePeriodStudents.map((s) => [s.id, s]));
         resolvedStudentIds.forEach((stuId) => {
           const s = stuById.get(stuId);
@@ -793,11 +799,18 @@ export default function ActivitiesHub({
                 </label>
                 <select
                   value={newExType}
-                  onChange={(e) => setNewExType(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setNewExType(next);
+                    setNewExUnit(getDefaultUnitForActivityType(next, newExUnit));
+                  }}
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white"
                 >
-                  <option value="count">Count</option>
-                  <option value="time">Time</option>
+                  {ACTIVITY_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="sm:col-span-3">
@@ -806,8 +819,12 @@ export default function ActivitiesHub({
                 </label>
                 <input
                   type="text"
-                  disabled={newExType === "time"}
-                  value={newExType === "time" ? "time" : newExUnit}
+                  disabled={newExType !== "count"}
+                  value={
+                    newExType === "count"
+                      ? newExUnit
+                      : getDefaultUnitForActivityType(newExType)
+                  }
                   onChange={(e) => setNewExUnit(e.target.value)}
                   placeholder="reps, laps, inches"
                   className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white disabled:bg-slate-100"
@@ -854,14 +871,14 @@ export default function ActivitiesHub({
                   >
                     {exercises.map((ex) => (
                       <option key={ex.id} value={ex.id}>
-                        {ex.name} ({ex.defaultType === "time" ? "Time" : ex.unit || "Count"})
+                        {ex.name} ({formatActivityTypeBadge(ex.defaultType, ex.unit, ex)})
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {/* Activity Type Toggle: Count vs Time (locked if scores already exist) */}
-                <div className="sm:col-span-4">
+                {/* Activity Type Toggle: Count, Time, Count (In(1-9)), Count (Y/N) */}
+                <div className="sm:col-span-5">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Activity Type{" "}
                     {isActivityTypeLocked && (
@@ -871,30 +888,32 @@ export default function ActivitiesHub({
                     )}
                   </label>
                   <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-                    <button
-                      type="button"
-                      disabled={isActivityTypeLocked}
-                      onClick={() => setActivityType("count")}
-                      className={`py-1.5 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
-                        activityType === "count"
-                          ? "bg-white text-[#0f4c81] shadow-xs"
-                          : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-                      }`}
-                    >
-                      Count (Input Box)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isActivityTypeLocked}
-                      onClick={() => setActivityType("time")}
-                      className={`py-1.5 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
-                        activityType === "time"
+                    {ACTIVITY_TYPE_OPTIONS.map((opt) => {
+                      const active = activityType === opt.value;
+                      const activeCls =
+                        opt.value === "time"
                           ? "bg-white text-indigo-700 shadow-xs"
-                          : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-                      }`}
-                    >
-                      Time (Stopwatch)
-                    </button>
+                          : opt.value === "count_1_9"
+                          ? "bg-white text-teal-800 shadow-xs"
+                          : opt.value === "count_yn"
+                          ? "bg-white text-violet-800 shadow-xs"
+                          : "bg-white text-[#0f4c81] shadow-xs";
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={isActivityTypeLocked}
+                          onClick={() => setActivityType(opt.value)}
+                          className={`py-1.5 px-2 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
+                            active
+                              ? activeCls
+                              : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                   {isActivityTypeLocked && (
                     <p className="text-[10px] text-amber-800 mt-1 leading-tight">
@@ -905,7 +924,7 @@ export default function ActivitiesHub({
                 </div>
 
                 {/* Date */}
-                <div className="sm:col-span-4">
+                <div className="sm:col-span-3">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Activity Date
                   </label>
@@ -1301,15 +1320,31 @@ export default function ActivitiesHub({
                                 <span className="font-bold text-[17px] text-slate-900">
                                   {act.title}
                                 </span>
-                                <span
-                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                                    act.activityType === "time"
+                                {(() => {
+                                  const resolvedType = normalizeActivityType(
+                                    act.activityType,
+                                    act
+                                  );
+                                  const pillCls =
+                                    resolvedType === "time"
                                       ? "bg-indigo-100 text-indigo-800"
-                                      : "bg-sky-100 text-sky-800"
-                                  }`}
-                                >
-                                  {act.activityType === "time" ? "Timed" : "Count"}
-                                </span>
+                                      : resolvedType === "count_1_9"
+                                      ? "bg-teal-100 text-teal-800"
+                                      : resolvedType === "count_yn"
+                                      ? "bg-violet-100 text-violet-800"
+                                      : "bg-sky-100 text-sky-800";
+                                  const pillLabel =
+                                    resolvedType === "time"
+                                      ? "Timed"
+                                      : formatActivityTypeBadge(resolvedType, "", act);
+                                  return (
+                                    <span
+                                      className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${pillCls}`}
+                                    >
+                                      {pillLabel}
+                                    </span>
+                                  );
+                                })()}
                                 <span
                                   className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                                     act.status === "completed"

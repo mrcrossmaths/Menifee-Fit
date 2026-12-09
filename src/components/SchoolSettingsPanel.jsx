@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { updateSchoolYear, updateWorkspace } from "../lib/dataStore";
-import { generateId } from "../lib/defaults";
+import { generateId, normalizeActivityType } from "../lib/defaults";
 import {
   DEFAULT_FITNESS_STANDARDS,
   formatStandardInputValue,
@@ -535,16 +535,17 @@ export default function SchoolSettingsPanel({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {exercises.map((ex) => {
-                const isTimed = ex.defaultType === "time";
+                const exType = normalizeActivityType(ex.defaultType, ex);
+                const isTimed = exType === "time";
                 const row = draft.byExercise?.[ex.id] || {
                   Female: { passing: "", exceeds: "" },
                   Male: { passing: "", exceeds: "" },
                 };
                 const hint = isTimed
                   ? "mm:ss (≤ faster)"
-                  : ex.id === "shoulder_stretch"
+                  : exType === "count_yn"
                   ? "2 = Both Y"
-                  : ex.id === "trunk_lift"
+                  : exType === "count_1_9"
                   ? "1–9 (9 = Pass)"
                   : `≥ ${ex.unit || "score"}`;
                 const placeholder = isTimed ? "09:30.0" : "—";

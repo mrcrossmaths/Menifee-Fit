@@ -115,7 +115,10 @@ export function formatScoreValue(result, activityType, unit = "") {
     return `R:${r} L:${l}`;
   }
   if (result.count != null && result.count !== "") {
-    if (String(unit || "").includes("1-9") && Number(result.count) === 9) {
+    if (
+      (activityType === "count_1_9" || String(unit || "").includes("1-9")) &&
+      Number(result.count) === 9
+    ) {
       return "9 (Pass)";
     }
     return unit ? `${result.count} ${unit}` : String(result.count);
