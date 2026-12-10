@@ -17,6 +17,17 @@ import {
 } from "../lib/defaults";
 import { getTodayIsoDate } from "../lib/formatters";
 import {
+  MAX_SPLITS,
+  SPLIT_LABEL_STYLES,
+  SPLIT_PRESETS,
+  buildSplitLabels,
+  normalizeSplitDefinitions,
+} from "../lib/splitHelpers";
+import {
+  isActivityIncludedInRecords,
+  isExerciseIncludedInRecords,
+} from "../lib/recordsUtils";
+import {
   getTeacherLabel,
   isStudentInMyScope,
 } from "../lib/schoolHelpers";
@@ -65,11 +76,18 @@ export default function ActivitiesHub({
         : DEFAULT_EXERCISES,
     [workspace?.exercises]
   );
+  const exerciseById = useMemo(
+    () => new Map(exercises.map((ex) => [ex.id, ex])),
+    [exercises]
+  );
 
   // Activity Builder Form State
   const [exerciseId, setExerciseId] = useState(exercises[0]?.id || "curlups");
   const [activityType, setActivityType] = useState(() =>
     normalizeActivityType(exercises[0]?.defaultType, exercises[0])
+  );
+  const [includeInRecords, setIncludeInRecords] = useState(() =>
+    isExerciseIncludedInRecords(exercises[0])
   );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -84,11 +102,18 @@ export default function ActivitiesHub({
   const [customStudentIds, setCustomStudentIds] = useState([]);
   const [creating, setCreating] = useState(false);
 
+  // Laps / Splits configuration (timed activities only)
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitLabels, setSplitLabels] = useState([]);
+  const [splitCountDraft, setSplitCountDraft] = useState("4");
+  const [splitLabelStyle, setSplitLabelStyle] = useState("laps");
+
   // Quick Inline Add New Exercise state
   const [showAddExercise, setShowAddExercise] = useState(false);
   const [newExName, setNewExName] = useState("");
   const [newExType, setNewExType] = useState("count");
   const [newExUnit, setNewExUnit] = useState("reps");
+  const [newExIncludeInRecords, setNewExIncludeInRecords] = useState(true);
   const [savingNewEx, setSavingNewEx] = useState(false);
 
   // Filter saved activities list
@@ -328,6 +353,7 @@ export default function ActivitiesHub({
     setReturnToRunnerId(null);
     setExerciseId(firstEx?.id || "curlups");
     setActivityType(normalizeActivityType(firstEx?.defaultType, firstEx));
+    setIncludeInRecords(isExerciseIncludedInRecords(firstEx));
     setTitle("");
     setDescription("");
     setFitnessTestId("");
@@ -336,6 +362,10 @@ export default function ActivitiesHub({
     setSelectedGroups([]);
     setGenderFilter("ALL");
     setCustomStudentIds([]);
+    setSplitEnabled(false);
+    setSplitLabels([]);
+    setSplitCountDraft("4");
+    setSplitLabelStyle("laps");
   };
 
   const startEditActivity = (act, fromRunner = false) => {
@@ -348,6 +378,9 @@ export default function ActivitiesHub({
     setEditingActivity(act);
     setExerciseId(act.exerciseId || exercises[0]?.id || "curlups");
     setActivityType(normalizeActivityType(act.activityType, act));
+    setIncludeInRecords(
+      isActivityIncludedInRecords(act, exerciseById)
+    );
     setTitle(act.title || "");
     setDescription(act.description || "");
     setFitnessTestId(act.fitnessTestId || "");
@@ -358,6 +391,13 @@ export default function ActivitiesHub({
     );
     setGenderFilter("ALL");
     setCustomStudentIds(Array.isArray(act.studentIds) ? act.studentIds : []);
+
+    // Load any saved lap / split definitions (timed activities)
+    const savedSplits = normalizeSplitDefinitions(act.splitDefinitions);
+    setSplitEnabled(savedSplits.length > 0);
+    setSplitLabels(savedSplits.map((s) => s.label));
+    setSplitCountDraft(String(savedSplits.length || 4));
+
     setShowBuilder(true);
     setHubStatusMsg("");
     setTimeout(() => {
@@ -394,12 +434,117 @@ export default function ActivitiesHub({
     );
   }
 
+  const applySplitLabels = (labels) => {
+    const clean = (Array.isArray(labels) ? labels : [])
+      .map((label) => String(label || ""))
+      .slice(0, MAX_SPLITS);
+    setSplitLabels(clean);
+    setSplitEnabled(clean.length > 0);
+    if (clean.length > 0) setSplitCountDraft(String(clean.length));
+  };
+
+  const applySplitPreset = (presetId) => {
+    const found = SPLIT_PRESETS.find((preset) => preset.id === presetId);
+    if (!found) return;
+    applySplitLabels(found.labels);
+  };
+
+  const handleRebuildSplitLabels = () => {
+    const count = Math.max(
+      1,
+      Math.min(MAX_SPLITS, Math.round(Number(splitCountDraft) || 1))
+    );
+    applySplitLabels(buildSplitLabels(count, splitLabelStyle));
+  };
+
+  const handleSplitCountChange = (value) => {
+    setSplitCountDraft(value);
+    const parsed = Math.round(Number(value));
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    const total = Math.min(MAX_SPLITS, parsed);
+    setSplitLabels((prev) => {
+      const defaults = buildSplitLabels(total, splitLabelStyle);
+      const next = [];
+      for (let i = 0; i < total; i += 1) {
+        const existing = String(prev[i] || "").trim();
+        const isLast = i === total - 1;
+        // Keep teacher-edited labels, but make sure only the final split is
+        // marked as the finish (and that a finish marker exists).
+        if (isLast) {
+          next.push(
+            existing && /finish/i.test(existing)
+              ? existing
+              : defaults[i] || `Finish`
+          );
+        } else if (!existing || /finish/i.test(existing)) {
+          next.push(defaults[i] || `Split ${i + 1}`);
+        } else {
+          next.push(existing);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSplitLabelChange = (idx, value) => {
+    setSplitLabels((prev) => prev.map((label, i) => (i === idx ? value : label)));
+  };
+
+  const handleToggleSplitEnabled = (checked) => {
+    if (!checked) {
+      setSplitEnabled(false);
+      setSplitLabels([]);
+      return;
+    }
+    if (splitLabels.length === 0) {
+      const count = Math.max(
+        1,
+        Math.min(MAX_SPLITS, Math.round(Number(splitCountDraft) || 4))
+      );
+      applySplitLabels(buildSplitLabels(count, splitLabelStyle));
+      return;
+    }
+    setSplitEnabled(true);
+  };
+
+  const isMileStyleExercise = (ex) => {
+    if (!ex) return false;
+    const id = String(ex.id || "").toLowerCase();
+    const name = String(ex.name || "").toLowerCase();
+    if (id === "mile") return true;
+    return /\bmile\b/.test(name) || name.includes("1600");
+  };
+
+  // Auto-suggest 4 × 400m lap splits the first time a mile-style timed
+  // exercise is picked for a brand-new activity (teachers can change it).
+  const maybeAutoSuggestSplits = (nextType, ex) => {
+    if (editingActivity) return;
+    if (nextType !== "time") return;
+    if (splitEnabled) return;
+    if (!isMileStyleExercise(ex)) return;
+    const preset = SPLIT_PRESETS.find((p) => p.id === "mile-4laps");
+    if (preset) applySplitLabels(preset.labels);
+  };
+
+  const handleActivityTypeChange = (nextType) => {
+    if (isActivityTypeLocked) return;
+    setActivityType(nextType);
+    const found = exercises.find((ex) => ex.id === exerciseId);
+    maybeAutoSuggestSplits(nextType, found);
+  };
+
   const handleExerciseChange = (nextExId) => {
     setExerciseId(nextExId);
-    if (isActivityTypeLocked) return;
     const found = exercises.find((ex) => ex.id === nextExId);
+    // New activities pick up the exercise's records default; edits keep their own choice
+    if (found && !editingActivity) {
+      setIncludeInRecords(isExerciseIncludedInRecords(found));
+    }
+    if (isActivityTypeLocked) return;
     if (found) {
-      setActivityType(normalizeActivityType(found.defaultType, found));
+      const nextType = normalizeActivityType(found.defaultType, found);
+      setActivityType(nextType);
+      maybeAutoSuggestSplits(nextType, found);
     }
   };
 
@@ -434,6 +579,7 @@ export default function ActivitiesHub({
         category: "Custom",
         description: "",
         isDefault: false,
+        includeInRecords: newExIncludeInRecords,
       };
       await updateWorkspace(
         workspace.id,
@@ -442,8 +588,10 @@ export default function ActivitiesHub({
       );
       setExerciseId(createdEx.id);
       setActivityType(createdEx.defaultType);
+      setIncludeInRecords(createdEx.includeInRecords);
       setNewExName("");
       setNewExUnit("reps");
+      setNewExIncludeInRecords(true);
       setShowAddExercise(false);
     } catch (err) {
       alert("Could not add exercise: " + err.message);
@@ -522,6 +670,16 @@ export default function ActivitiesHub({
       const finalTestId = matchedTest ? matchedTest.id : "";
       const finalTestName = matchedTest ? matchedTest.name : "";
 
+      // Laps / splits only apply to timed activities
+      const finalSplitDefinitions =
+        effectiveActivityType === "time" && splitEnabled
+          ? normalizeSplitDefinitions(
+              splitLabels.map((label, idx) => ({
+                label: String(label || "").trim() || `Split ${idx + 1}`,
+              }))
+            )
+          : [];
+
       if (editingActivity) {
         const returnId = returnToRunnerId;
         await updateActivity(
@@ -536,11 +694,13 @@ export default function ActivitiesHub({
             exerciseName: ex.name,
             unit: finalUnit,
             activityType: effectiveActivityType,
+            includeInRecords,
             fitnessTestId: finalTestId,
             fitnessTestName: finalTestName,
             selectionMode,
             selectedGroups: selectionMode === "group" ? selectedGroups : [],
             studentIds: resolvedStudentIds,
+            splitDefinitions: finalSplitDefinitions,
           },
           demoMode
         );
@@ -594,11 +754,13 @@ export default function ActivitiesHub({
           exerciseName: ex.name,
           unit: finalUnit,
           activityType: effectiveActivityType,
+          includeInRecords,
           fitnessTestId: finalTestId,
           fitnessTestName: finalTestName,
           selectionMode,
           selectedGroups: selectionMode === "group" ? selectedGroups : [],
           studentIds: resolvedStudentIds,
+          splitDefinitions: finalSplitDefinitions,
           teacherUid: currentTeacherUid,
           teacherName: currentTeacherName,
           results: initialResults,
@@ -839,6 +1001,17 @@ export default function ActivitiesHub({
                   {savingNewEx ? "Saving..." : "Save"}
                 </button>
               </div>
+              <label className="sm:col-span-12 flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={newExIncludeInRecords}
+                  onChange={(e) => setNewExIncludeInRecords(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  <strong>Include in School Records</strong> by default for activities using this exercise
+                </span>
+              </label>
             </form>
           )}
 
@@ -903,7 +1076,7 @@ export default function ActivitiesHub({
                           key={opt.value}
                           type="button"
                           disabled={isActivityTypeLocked}
-                          onClick={() => setActivityType(opt.value)}
+                          onClick={() => handleActivityTypeChange(opt.value)}
                           className={`py-1.5 px-2 rounded-lg text-xs font-bold transition disabled:cursor-not-allowed ${
                             active
                               ? activeCls
@@ -1017,6 +1190,217 @@ export default function ActivitiesHub({
                   />
                 </div>
               </div>
+
+              {/* Laps & Splits (Timed Activities Only) */}
+              {activityType === "time" && (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-3 ${
+                    splitEnabled
+                      ? "border-indigo-200 bg-indigo-50/60"
+                      : "border-slate-200 bg-slate-50"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-slate-800">
+                        Laps &amp; Splits (Optional)
+                      </span>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        Track lap, split, or mile marks during a timed run. The
+                        timer then shows one line per student — tap their row
+                        each time they cross a split mark.
+                      </p>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={splitEnabled}
+                        disabled={isActivityTypeLocked}
+                        onChange={(e) =>
+                          handleToggleSplitEnabled(e.target.checked)
+                        }
+                        className="h-4 w-4 accent-indigo-700"
+                      />
+                      Track laps / splits
+                    </label>
+                  </div>
+
+                  {isActivityTypeLocked ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {normalizeSplitDefinitions(
+                          editingActivity?.splitDefinitions
+                        ).map((def, idx, arr) => (
+                          <span
+                            key={def.id}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-300 text-slate-700"
+                          >
+                            #{idx + 1} {def.label}
+                            {idx === arr.length - 1 ? " (Finish)" : ""}
+                          </span>
+                        ))}
+                        {normalizeSplitDefinitions(
+                          editingActivity?.splitDefinitions
+                        ).length === 0 && (
+                          <span className="text-[11px] text-slate-500">
+                            No laps / splits configured.
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-amber-800 leading-snug">
+                        Laps &amp; splits are locked because{" "}
+                        {editingRecordedCount} score
+                        {editingRecordedCount === 1 ? "" : "s"} are already
+                        recorded. Delete the recorded scores to change the split
+                        setup.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-600">
+                          Presets:
+                        </span>
+                        {SPLIT_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => applySplitPreset(preset.id)}
+                            className="text-[11px] px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-slate-800 font-medium transition"
+                          >
+                            {preset.name}
+                          </button>
+                        ))}
+                      </div>
+
+                      {splitEnabled ? (
+                        <>
+                          <div className="flex flex-wrap items-end gap-2">
+                            <label className="text-[11px] font-semibold text-slate-700">
+                              Number of splits
+                              <input
+                                type="number"
+                                min="1"
+                                max={MAX_SPLITS}
+                                value={splitCountDraft}
+                                onChange={(e) =>
+                                  handleSplitCountChange(e.target.value)
+                                }
+                                className="ml-1.5 w-16 border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white"
+                              />
+                            </label>
+                            <label className="text-[11px] font-semibold text-slate-700">
+                              Label style
+                              <select
+                                value={splitLabelStyle}
+                                onChange={(e) =>
+                                  setSplitLabelStyle(e.target.value)
+                                }
+                                className="ml-1.5 border border-slate-300 rounded-lg px-2 py-1 text-xs bg-white"
+                              >
+                                {SPLIT_LABEL_STYLES.map((style) => (
+                                  <option key={style.value} value={style.value}>
+                                    {style.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={handleRebuildSplitLabels}
+                              className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50"
+                            >
+                              Rebuild labels
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                            {splitLabels.map((label, idx) => {
+                              const isFinish = idx === splitLabels.length - 1;
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 ${
+                                    isFinish
+                                      ? "bg-emerald-50 border-emerald-300"
+                                      : "bg-white border-slate-200"
+                                  }`}
+                                >
+                                  <span
+                                    className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                      isFinish
+                                        ? "bg-emerald-700 text-white"
+                                        : "bg-slate-200 text-slate-700"
+                                    }`}
+                                  >
+                                    {isFinish
+                                      ? `#${idx + 1} Finish`
+                                      : `#${idx + 1}`}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={label}
+                                    onChange={(e) =>
+                                      handleSplitLabelChange(
+                                        idx,
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder={
+                                      isFinish ? "Finish" : `Lap ${idx + 1}`
+                                    }
+                                    className="flex-1 min-w-0 border border-slate-300 rounded px-2 py-1 text-xs bg-white"
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <p className="text-[11px] text-slate-600 leading-snug">
+                            The last split is the <strong>finish time</strong>{" "}
+                            saved to reports and records. During the run, tap
+                            each runner once per split (Lap 1 → Lap 2 → Lap 3 →
+                            Finish). Missed a mark? Use <strong>Undo</strong> or{" "}
+                            <strong>Edit</strong> on that runner&apos;s row.
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-slate-600 leading-snug">
+                          Turn on <strong>Track laps / splits</strong> or pick a
+                          preset above to capture lap and split times (for
+                          example, 4 × 400m laps for the Mile Run).
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* School Records inclusion */}
+              <label
+                className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer select-none transition ${
+                  includeInRecords
+                    ? "border-emerald-200 bg-emerald-50"
+                    : "border-slate-300 bg-slate-100"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeInRecords}
+                  onChange={(e) => setIncludeInRecords(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-700"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="block font-bold text-slate-800">
+                    Include in School Records
+                  </span>
+                  <span className="text-slate-600">
+                    {includeInRecords
+                      ? "Scores from this activity can set school, period, and teacher records."
+                      : "Scores are still saved for reports, but will not count toward any records (practice, makeup, or modified attempts)."}
+                  </span>
+                </span>
+              </label>
 
               {/* Student Selection Mode */}
               <div className="border border-slate-200 rounded-xl p-3.5 bg-slate-50 space-y-3">
@@ -1356,6 +1740,23 @@ export default function ActivitiesHub({
                                     ? "Completed"
                                     : "In Progress"}
                                 </span>
+                                {(() => {
+                                  const splitCount =
+                                    normalizeSplitDefinitions(
+                                      act.splitDefinitions
+                                    ).length;
+                                  if (splitCount === 0) return null;
+                                  return (
+                                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                                      {splitCount} Laps / Splits
+                                    </span>
+                                  );
+                                })()}
+                                {!isActivityIncludedInRecords(act, exerciseById) && (
+                                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                                    Not in Records
+                                  </span>
+                                )}
                               </div>
                               {act.description && (
                                 <p className="text-xs text-slate-600">

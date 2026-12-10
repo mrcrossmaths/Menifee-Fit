@@ -32,7 +32,7 @@ rules_version = '2';
 //               sharedWithUids (list <=50), active (bool), createdAt (timestamp)
 //
 //     Subcollection: /workspaces/{workspaceId}/schoolYears/{yearId}/activities/{activityId}
-//       Fields: title, date, period, exerciseId, exerciseName, unit, activityType,
+//       Fields: title, date, period, exerciseId, exerciseName, unit, activityType, includeInRecords,
 //               fitnessTestId, fitnessTestName, selectionMode, selectedGroups,
 //               studentIds (internal doc IDs), teacherUid, teacherName, status,
 //               results, createdAt, updatedAt

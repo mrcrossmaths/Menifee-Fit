@@ -122,7 +122,15 @@
 
 ![Timed Mile Run stopwatch runner with gender-coded cards](public/guide/07-timed-stopwatch.png)
 
-### 3.3 Entering Count Scores, Shoulder Stretch & Auto-Save
+### 3.3 Laps & Splits Timer (Mile Run, Sprints & XC)
+- **Set Up Splits:** While creating or editing a **Timed** activity, open **Laps & Splits** and either tick **Track laps / splits**, click a preset (**Mile Run — 4 × 400m Laps**, **800m**, **1600m**, **3200m**, **200m/400m sprint splits**, **3 Mile XC mile splits**), or enter the **Number of splits** and label each one (e.g., `Lap 1`, `Lap 2`, `Lap 3`, `Finish`; or `100m`, `200m`, `300m`, `400m`). Label styles can rebuild automatically as Laps, Distances, Miles, or generic Splits.
+- **Finish Time Still Drives Reports:** The **last split** is the finish — its time becomes the activity `timeMs`, so FitnessGram scoring, records, rankings, and reports work exactly as before. Selecting the **Mile Run** exercise suggests 4 × 400m laps automatically for a new activity.
+- **Locked After Scoring:** Laps and splits can only be changed while the activity has **no recorded scores**. Once scores exist, the setup is shown read-only.
+- **One Line Per Student:** During the run the timer shows one row per student — sorted by **last name** by default, with **Unfinished First** and **First Name** options in the Sort dropdown. Tap anywhere on a row (or its **Record** button) each time that student crosses a split mark. Each row shows the next split, its recorded splits, and the running split count.
+- **Undo & Manual Edits:** Tap **↶ Undo** on a row to remove that runner's last split tap (works while the clock is running), or **✎ Edit** with the clock stopped to type times in by hand. Entering either the **Cumulative** clock time or the **Split (lap)** time fills in the other automatically; rows may be left blank if a split was missed.
+- **Absent / Exempt:** **Abs** and **Ex** flag non-participants; the clock auto-stops once every student has finished all splits or been flagged.
+
+### 3.4 Entering Count Scores, Shoulder Stretch & Auto-Save
 - **Rapid Keyboard & Touch Entry:** Type each student's count (reps, laps, inches) in their box, or tap **− / +** steppers. Press **Enter** to jump straight to the next student's input box.
 - **Shoulder Stretch Helper:** Tap the **L** and **R** pass buttons to record Left/Right pass results—Menifee-Fit automatically calculates `0`, `1`, or `2` and saves `L:Y/N R:Y/N`.
 - **Absent / Exempt:** Tap **Absent** or **Exempt** on any row to mark non-participants (tap again to clear).

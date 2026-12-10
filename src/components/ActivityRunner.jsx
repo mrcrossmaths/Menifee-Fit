@@ -6,6 +6,23 @@ import {
   normalizeGender,
   parseTimeInputToMs,
 } from "../lib/formatters";
+import {
+  normalizeSplitDefinitions,
+  recordNextSplit,
+  undoLastSplit,
+} from "../lib/splitHelpers";
+import SplitEditorModal from "./SplitEditorModal";
+import SplitRunnerList from "./SplitRunnerList";
+
+function getDefaultSortMode(act) {
+  const isTimedActivity =
+    normalizeActivityType(act?.activityType, act) === "time";
+  if (!isTimedActivity) return "lastName";
+  // Split activities default to a stable last-name order for line-by-line tap
+  return normalizeSplitDefinitions(act?.splitDefinitions).length > 0
+    ? "lastName"
+    : "unfinished";
+}
 
 export default function ActivityRunner({
   workspaceId,
@@ -23,6 +40,13 @@ export default function ActivityRunner({
   const isTimed = resolvedActivityType === "time";
   const isShoulderStretch = resolvedActivityType === "count_yn";
   const isTrunkLift = resolvedActivityType === "count_1_9";
+
+  // Laps / splits (timed activities only — e.g., Mile Run, sprints, XC races)
+  const splitDefinitions = useMemo(
+    () => normalizeSplitDefinitions(activity?.splitDefinitions),
+    [activity?.splitDefinitions]
+  );
+  const hasSplits = isTimed && splitDefinitions.length > 0;
 
   // Local editable results map keyed by studentDocId
   const [resultsMap, setResultsMap] = useState(() => ({
@@ -44,9 +68,10 @@ export default function ActivityRunner({
 
   // Filters & manual time edit modal
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortMode, setSortMode] = useState(isTimed ? "unfinished" : "lastName");
+  const [sortMode, setSortMode] = useState(() => getDefaultSortMode(activity));
   const [manualEditStudent, setManualEditStudent] = useState(null);
   const [manualTimeDraft, setManualTimeDraft] = useState("");
+  const [manualSplitStudent, setManualSplitStudent] = useState(null);
 
   const inputRefs = useRef({});
   const pointerStartRef = useRef(null);
@@ -119,7 +144,9 @@ export default function ActivityRunner({
     setRunning(false);
     setStartTime(null);
     setElapsedBeforePause(0);
-    setSortMode(activity?.activityType === "time" ? "unfinished" : "lastName");
+    setManualEditStudent(null);
+    setManualSplitStudent(null);
+    setSortMode(getDefaultSortMode(activity));
   }, [activity?.id]);
 
   // Debounced auto-save (1.5s after last tap or keystroke)
@@ -271,6 +298,7 @@ export default function ActivityRunner({
       timeMs: existing.timeMs ?? null,
       status: existing.status || "recorded",
       note: existing.note || "",
+      ...(Array.isArray(existing.splits) ? { splits: existing.splits } : {}),
       ...patch,
       recordedAt: Date.now(),
     };
@@ -404,6 +432,7 @@ export default function ActivityRunner({
       [student.id]: buildResultRecord(student, {
         count: null,
         timeMs: null,
+        ...(hasSplits ? { splits: [] } : {}),
         status: statusVal,
       }),
     }));
@@ -512,6 +541,111 @@ export default function ActivityRunner({
       latestResultsRef.current = nextResults;
       flushSave(nextResults, latestStatusRef.current);
     }
+  };
+
+  // ---- Laps / splits (timed activities) ----
+  const handleRecordSplit = (student) => {
+    if (currentElapsedMs <= 0) {
+      alert("Tap Start first to begin the timer.");
+      return;
+    }
+    const existing = resultsMap?.[student.id];
+    if (existing?.status === "absent" || existing?.status === "exempt") return;
+
+    const patch = recordNextSplit(existing, splitDefinitions, currentElapsedMs);
+    if (!patch) return;
+
+    const nextResults = {
+      ...resultsMap,
+      [student.id]: buildResultRecord(student, {
+        ...patch,
+        status: "recorded",
+      }),
+    };
+    setDirty(true);
+    setSaveMessage("");
+    setResultsMap(nextResults);
+
+    // Auto-stop the clock once everyone has finished a split run (or is out)
+    const allRecorded =
+      activityStudents.length > 0 &&
+      activityStudents.every((s) => {
+        const r = nextResults[s.id];
+        return (
+          r &&
+          (Number(r.timeMs) > 0 ||
+            r.status === "absent" ||
+            r.status === "exempt")
+        );
+      });
+
+    if (allRecorded && running) {
+      const stopMs = Math.round(currentElapsedMs);
+      setElapsedBeforePause(stopMs);
+      setStartTime(null);
+      setRunning(false);
+      latestResultsRef.current = nextResults;
+      flushSave(nextResults, latestStatusRef.current);
+    }
+  };
+
+  const handleUndoSplit = (student) => {
+    const existing = resultsMap?.[student.id];
+    if (!existing) return;
+    const patch = undoLastSplit(existing, splitDefinitions);
+    if (!patch) return;
+
+    setDirty(true);
+    setSaveMessage("");
+
+    if (!Array.isArray(patch.splits) || patch.splits.length === 0) {
+      setResultsMap((prev) => {
+        const next = { ...prev };
+        delete next[student.id];
+        return next;
+      });
+      return;
+    }
+
+    setResultsMap((prev) => ({
+      ...prev,
+      [student.id]: buildResultRecord(student, {
+        ...patch,
+        status: "recorded",
+      }),
+    }));
+  };
+
+  const openManualSplitEdit = (student) => {
+    if (running) return;
+    setManualSplitStudent(student);
+  };
+
+  const saveManualSplits = ({ splits, timeMs }) => {
+    const student = manualSplitStudent;
+    if (!student) return;
+    setDirty(true);
+    setSaveMessage("");
+
+    if (!Array.isArray(splits) || splits.length === 0) {
+      setResultsMap((prev) => {
+        const next = { ...prev };
+        delete next[student.id];
+        return next;
+      });
+      setManualSplitStudent(null);
+      return;
+    }
+
+    setResultsMap((prev) => ({
+      ...prev,
+      [student.id]: buildResultRecord(student, {
+        splits,
+        timeMs,
+        status: "recorded",
+      }),
+    }));
+    setManualSplitStudent(null);
   };
 
   const openManualTimeEdit = (e, student) => {
@@ -703,6 +837,11 @@ export default function ActivityRunner({
                 {running ? "Running" : "Stopped"} • {recordedCount}/
                 {activityStudents.length}
               </span>
+              {hasSplits && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200">
+                  {splitDefinitions.length} laps / splits
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -753,7 +892,37 @@ export default function ActivityRunner({
             </div>
           </div>
 
-          {/* High-Density Tap-to-Stop Student Grid with dedicated right-side scrollbar & scroll-tap guard */}
+          {/* Laps & Splits timer (one line per student) OR High-Density Tap-to-Stop Student Grid */}
+          {hasSplits ? (
+            <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-1.5 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 pt-1">
+                <div className="min-w-0">
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Lap / Split Timer — tap each runner at every split
+                  </h3>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Tap anywhere on a row to record that runner&apos;s next
+                    split. Use ↶ Undo for a mistaken tap or ✎ Edit to type splits
+                    in by hand.
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {splitDefinitions.length} splits • {displayedStudents.length}{" "}
+                  runners
+                </span>
+              </div>
+              <SplitRunnerList
+                runners={displayedStudents}
+                splitDefinitions={splitDefinitions}
+                resultsMap={resultsMap}
+                running={running}
+                onRecordSplit={handleRecordSplit}
+                onUndoSplit={handleUndoSplit}
+                onEditSplits={openManualSplitEdit}
+                onSetStatus={handleSetStatus}
+              />
+            </div>
+          ) : (
           <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-1.5">
             <div
               onPointerDown={handleGridPointerDown}
@@ -928,6 +1097,7 @@ export default function ActivityRunner({
               })()}
             </div>
           </div>
+          )}
         </>
       )}
 
@@ -1275,6 +1445,17 @@ export default function ActivityRunner({
             </div>
           </form>
         </div>
+      )}
+
+      {/* Manual Lap / Split Edit Modal (timed activities with splits) */}
+      {manualSplitStudent && (
+        <SplitEditorModal
+          student={manualSplitStudent}
+          splitDefinitions={splitDefinitions}
+          result={resultsMap?.[manualSplitStudent.id] || null}
+          onSave={saveManualSplits}
+          onClose={() => setManualSplitStudent(null)}
+        />
       )}
     </div>
   );

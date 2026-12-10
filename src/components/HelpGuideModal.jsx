@@ -177,7 +177,17 @@ const GUIDE_SECTIONS = [
         },
       },
       {
-        title: "3. Entering Count Scores, Shoulder Stretch & Auto-Save",
+        title: "3. Laps & Splits Timer (Mile Run, Sprints & XC)",
+        steps: [
+          "While creating or editing a Timed activity, open Laps & Splits and either tick Track laps / splits, pick a preset (Mile Run — 4 × 400m Laps, 800m, 1600m, 3200m, 200m/400m sprint splits, or 3 Mile XC mile splits), or set the number of splits and label them yourself (Lap 1, Lap 2… or 100m, 200m, 300m…).",
+          "The last split is always the finish — its time becomes the official activity time used in reports, records, and rankings, so FitnessGram scoring still works exactly as before. Picking the Mile Run exercise suggests 4 × 400m laps automatically for new activities.",
+          "Laps and splits can only be changed while the activity has no recorded scores. Once scores exist the setup is locked and shown read-only.",
+          "During the run the timer switches to one line per student, sorted by last name by default (the Sort dropdown also offers First Name and Unfinished First). Tap anywhere on a student's line — or their Record button — each time they cross a split mark.",
+          "Tap ↶ Undo on a student's line to remove that runner's most recent split tap, or ✎ Edit (with the clock stopped) to type splits in by hand. Cumulative and lap times update each other automatically, and Abs / Ex flag non-participants.",
+        ],
+      },
+      {
+        title: "4. Entering Count Scores, Shoulder Stretch & Auto-Save",
         steps: [
           "In Count mode, type each student's score (reps, laps, inches) into the box next to their name, or tap − and + to step by one. Press Enter to jump straight to the next student's box.",
           "For Shoulder Stretch, tap the L and R pass buttons to toggle Left and Right passes (automatically scores 0, 1, or 2 and records L/R details).",

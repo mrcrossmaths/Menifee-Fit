@@ -48,6 +48,46 @@ export function getWorkspaceHistoricalRecords(workspace) {
   );
 }
 
+/**
+ * An exercise (default or custom) counts toward School Records unless it was
+ * explicitly switched off (`includeInRecords === false`).
+ */
+export function isExerciseIncludedInRecords(exercise) {
+  return exercise?.includeInRecords !== false;
+}
+
+/**
+ * An activity's own `includeInRecords` setting wins; activities saved before the
+ * setting existed fall back to their exercise's setting (default: included).
+ */
+export function isActivityIncludedInRecords(activity, exerciseById) {
+  if (typeof activity?.includeInRecords === "boolean") {
+    return activity.includeInRecords;
+  }
+  const ex = exerciseById?.get?.(activity?.exerciseId);
+  return isExerciseIncludedInRecords(ex);
+}
+
+/**
+ * Shared prep for both records computations: which exercises are excluded at the
+ * exercise level, and which activities still count toward records.
+ */
+function getRecordsInputs(workspace, activities) {
+  const workspaceExercises = Array.isArray(workspace?.exercises)
+    ? workspace.exercises.filter((ex) => ex?.id)
+    : [];
+  const exerciseById = new Map(workspaceExercises.map((ex) => [ex.id, ex]));
+  const excludedExerciseIds = new Set(
+    workspaceExercises
+      .filter((ex) => !isExerciseIncludedInRecords(ex))
+      .map((ex) => ex.id)
+  );
+  const recordActivities = (activities || []).filter(
+    (act) => act && isActivityIncludedInRecords(act, exerciseById)
+  );
+  return { workspaceExercises, excludedExerciseIds, recordActivities };
+}
+
 export function isSchoolPublicRecordsEnabled(workspace) {
   return Boolean(
     workspace?.publicRecordsEnabled &&
@@ -140,9 +180,11 @@ export function computeAnonymousPublicRecords({
   });
 
   // Collect exercises from workspace defaults + any exercise present in recorded activities
+  const { workspaceExercises, excludedExerciseIds, recordActivities } =
+    getRecordsInputs(workspace, activities);
   const exerciseMap = new Map();
-  (Array.isArray(workspace.exercises) ? workspace.exercises : []).forEach((ex) => {
-    if (!ex?.id) return;
+  workspaceExercises.forEach((ex) => {
+    if (excludedExerciseIds.has(ex.id)) return;
     exerciseMap.set(ex.id, {
       id: ex.id,
       name: String(ex.name || ex.id).trim(),
@@ -151,7 +193,7 @@ export function computeAnonymousPublicRecords({
     });
   });
 
-  (activities || []).forEach((act) => {
+  recordActivities.forEach((act) => {
     if (!act?.exerciseId) return;
     if (!exerciseMap.has(act.exerciseId)) {
       exerciseMap.set(act.exerciseId, {
@@ -163,7 +205,9 @@ export function computeAnonymousPublicRecords({
     }
   });
 
-  const historicalRecords = getWorkspaceHistoricalRecords(workspace);
+  const historicalRecords = getWorkspaceHistoricalRecords(workspace).filter(
+    (rec) => !excludedExerciseIds.has(String(rec.exerciseId || "").trim())
+  );
   historicalRecords.forEach((rec) => {
     const exId = String(rec.exerciseId || "").trim();
     if (!exId || exerciseMap.has(exId)) return;
@@ -190,7 +234,7 @@ export function computeAnonymousPublicRecords({
   });
 
   // Iterate all activities and recorded results to compute anonymous top records
-  (activities || []).forEach((act) => {
+  recordActivities.forEach((act) => {
     if (!act?.exerciseId) return;
     const acc = accumulators.get(act.exerciseId);
     if (!acc) return;
@@ -484,9 +528,11 @@ export function computeTeacherSchoolRecords({
     }
   });
 
+  const { workspaceExercises, excludedExerciseIds, recordActivities } =
+    getRecordsInputs(workspace, activities);
   const exerciseMap = new Map();
-  (Array.isArray(workspace.exercises) ? workspace.exercises : []).forEach((ex) => {
-    if (!ex?.id) return;
+  workspaceExercises.forEach((ex) => {
+    if (excludedExerciseIds.has(ex.id)) return;
     exerciseMap.set(ex.id, {
       id: ex.id,
       name: String(ex.name || ex.id).trim(),
@@ -495,7 +541,7 @@ export function computeTeacherSchoolRecords({
     });
   });
 
-  (activities || []).forEach((act) => {
+  recordActivities.forEach((act) => {
     if (!act?.exerciseId || exerciseMap.has(act.exerciseId)) return;
     exerciseMap.set(act.exerciseId, {
       id: act.exerciseId,
@@ -505,7 +551,9 @@ export function computeTeacherSchoolRecords({
     });
   });
 
-  const historicalRecords = getWorkspaceHistoricalRecords(workspace);
+  const historicalRecords = getWorkspaceHistoricalRecords(workspace).filter(
+    (rec) => !excludedExerciseIds.has(String(rec.exerciseId || "").trim())
+  );
   historicalRecords.forEach((rec) => {
     const exId = String(rec.exerciseId || "").trim();
     if (!exId || exerciseMap.has(exId)) return;
@@ -530,7 +578,7 @@ export function computeTeacherSchoolRecords({
     });
   });
 
-  (activities || []).forEach((act) => {
+  recordActivities.forEach((act) => {
     if (!act?.exerciseId) return;
     const acc = accumulators.get(act.exerciseId);
     if (!acc) return;

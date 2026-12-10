@@ -33,6 +33,7 @@ import {
   normalizeRecordsAccessCode,
 } from "./recordsUtils";
 import { buildSampleTestSchoolDataset } from "./sampleSeedBuilder";
+import { normalizeSplitDefinitions } from "./splitHelpers";
 
 const DEMO_STORAGE_KEY = "menifee_fit_demo_data_v5";
 const demoListeners = new Set();
@@ -1581,7 +1582,13 @@ export async function createActivity(
     teacherName: String(activityPayload.teacherName || "").trim(),
     status: "in_progress",
     results: activityPayload.results || {},
+    splitDefinitions: normalizeSplitDefinitions(
+      activityPayload.splitDefinitions
+    ),
   };
+  if (typeof activityPayload.includeInRecords === "boolean") {
+    payload.includeInRecords = activityPayload.includeInRecords;
+  }
 
   if (demoMode) {
     const state = readDemoState();
@@ -1675,6 +1682,11 @@ export async function updateActivity(
   }
   if ("description" in cleanPatch) {
     cleanPatch.description = String(cleanPatch.description || "").trim();
+  }
+  if ("splitDefinitions" in cleanPatch) {
+    cleanPatch.splitDefinitions = normalizeSplitDefinitions(
+      cleanPatch.splitDefinitions
+    );
   }
 
   if (demoMode) {

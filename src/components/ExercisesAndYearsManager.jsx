@@ -15,7 +15,10 @@ import {
   normalizeActivityType,
 } from "../lib/defaults";
 import { formatDuration, parseTimeInputToMs } from "../lib/formatters";
-import { getWorkspaceHistoricalRecords } from "../lib/recordsUtils";
+import {
+  getWorkspaceHistoricalRecords,
+  isExerciseIncludedInRecords,
+} from "../lib/recordsUtils";
 import HistoricalScoreImporter from "./HistoricalScoreImporter";
 import SchoolSettingsPanel from "./SchoolSettingsPanel";
 
@@ -33,6 +36,8 @@ export default function ExercisesAndYearsManager({
   const [exDefaultType, setExDefaultType] = useState("count");
   const [exUnit, setExUnit] = useState("reps");
   const [exDescription, setExDescription] = useState("");
+  const [exIncludeInRecords, setExIncludeInRecords] = useState(true);
+  const [togglingRecordsExId, setTogglingRecordsExId] = useState("");
   const [savingExercise, setSavingExercise] = useState(false);
 
   // Add School Year form state
@@ -214,6 +219,7 @@ export default function ExercisesAndYearsManager({
           category: "Custom",
           description: exDescription.trim(),
           isDefault: false,
+          includeInRecords: exIncludeInRecords,
         },
       ];
       await updateWorkspace(
@@ -225,10 +231,31 @@ export default function ExercisesAndYearsManager({
       setExDescription("");
       setExUnit("reps");
       setExDefaultType("count");
+      setExIncludeInRecords(true);
     } catch (err) {
       alert("Could not add exercise: " + err.message);
     } finally {
       setSavingExercise(false);
+    }
+  };
+
+  const handleToggleExerciseRecords = async (ex) => {
+    if (!workspace?.id || togglingRecordsExId) return;
+    const nextValue = !isExerciseIncludedInRecords(ex);
+    setTogglingRecordsExId(ex.id);
+    try {
+      const nextExercises = exercises.map((item) =>
+        item.id === ex.id ? { ...item, includeInRecords: nextValue } : item
+      );
+      await updateWorkspace(
+        workspace.id,
+        { exercises: nextExercises },
+        demoMode
+      );
+    } catch (err) {
+      alert("Could not update exercise: " + (err?.message || err));
+    } finally {
+      setTogglingRecordsExId("");
     }
   };
 
@@ -646,7 +673,7 @@ export default function ExercisesAndYearsManager({
             FitnessGram &amp; Custom Exercises ({exercises.length})
           </h2>
           <p className="text-xs text-slate-500">
-            Includes the 6 core FitnessGram assessments plus any custom exercises you add. You can still choose Count or Time whenever creating an activity.
+            Includes the 6 core FitnessGram assessments plus any custom exercises you add. You can still choose Count or Time whenever creating an activity. "Include in School Records" sets the default for new activities (each activity can override it) and controls whether legacy records for that exercise appear.
           </p>
         </div>
 
@@ -726,6 +753,17 @@ export default function ExercisesAndYearsManager({
               {savingExercise ? "Adding..." : "+ Add Exercise"}
             </button>
           </div>
+          <label className="sm:col-span-12 flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={exIncludeInRecords}
+              onChange={(e) => setExIncludeInRecords(e.target.checked)}
+              className="h-4 w-4 accent-emerald-700"
+            />
+            <span>
+              <strong>Include in School Records</strong> by default for activities using this exercise
+            </span>
+          </label>
         </form>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -758,6 +796,16 @@ export default function ExercisesAndYearsManager({
                   {ex.description && (
                     <p className="text-xs text-slate-500 mt-1">{ex.description}</p>
                   )}
+                  <label className="mt-2 flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isExerciseIncludedInRecords(ex)}
+                      disabled={togglingRecordsExId === ex.id}
+                      onChange={() => handleToggleExerciseRecords(ex)}
+                      className="h-4 w-4 accent-emerald-700"
+                    />
+                    <span className="font-semibold">Include in School Records</span>
+                  </label>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100">
