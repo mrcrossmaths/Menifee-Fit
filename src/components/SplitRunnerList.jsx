@@ -55,9 +55,15 @@ export default function SplitRunnerList({
         pointerStartRef.current = null;
         didDragScrollRef.current = false;
       }}
-      className="runner-scroll-area max-h-[calc(100vh-175px)] overflow-y-auto pr-2.5 space-y-1.5"
+      className="runner-scroll-area max-h-[calc(100vh-175px)] overflow-y-auto pr-2.5"
     >
-      {runners.map((stu) => {
+      {/*
+        Each student card is capped at ~iPhone Pro width (390px) and cards flow
+        across the page (1 on a phone, 2 on a small tablet, 3 on an iPad, 4 on
+        a computer) so teachers see far more runners without scrolling.
+      */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 items-start gap-1.5">
+        {runners.map((stu) => {
         const res = resultsMap?.[stu.id];
         const recorded = getResultSplits(res);
         const isAbsent = res?.status === "absent";
@@ -109,7 +115,7 @@ export default function SplitRunnerList({
             title={`Tap to record ${
               nextDef ? nextDef.label : "split"
             } for ${stu.firstName} ${stu.lastName}`}
-            className={`rounded-xl border border-l-4 px-2.5 py-2 transition select-none cursor-pointer active:scale-[0.995] ${accentClass} ${rowClass}`}
+            className={`w-full max-w-[390px] rounded-xl border border-l-4 px-2.5 py-2 transition select-none cursor-pointer active:scale-[0.995] ${accentClass} ${rowClass}`}
           >
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
@@ -175,7 +181,7 @@ export default function SplitRunnerList({
               </div>
             </div>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <div className="mt-1.5 space-y-1">
               <button
                 type="button"
                 onClick={(e) => {
@@ -183,7 +189,7 @@ export default function SplitRunnerList({
                   onRecordSplit?.(stu);
                 }}
                 disabled={isFinished || !nextDef}
-                className={`px-2.5 py-2 rounded-lg text-[11px] sm:text-xs font-extrabold min-h-[40px] transition ${
+                className={`w-full px-2.5 py-2 rounded-lg text-xs font-extrabold min-h-[40px] transition truncate ${
                   isFinished
                     ? "bg-emerald-900/70 text-emerald-100 cursor-default"
                     : isInactive
@@ -200,79 +206,82 @@ export default function SplitRunnerList({
                   : `Record ${nextDef ? nextDef.label : "Split"}`}
               </button>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onUndoSplit?.(stu);
-                }}
-                disabled={recorded.length === 0}
-                title="Undo this runner's last split tap"
-                className={`px-2 py-2 rounded-lg text-[11px] font-semibold min-h-[40px] border transition disabled:opacity-30 ${
-                  isFinished
-                    ? "bg-emerald-800 border-emerald-900 text-amber-200"
-                    : "bg-white border-slate-300 text-slate-700 hover:bg-red-50 hover:text-red-700"
-                }`}
-              >
-                ↶ Undo
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUndoSplit?.(stu);
+                  }}
+                  disabled={recorded.length === 0}
+                  title="Undo this runner's last split tap"
+                  className={`flex-1 px-1.5 py-1.5 rounded-lg text-[11px] font-semibold min-h-[34px] border transition disabled:opacity-30 ${
+                    isFinished
+                      ? "bg-emerald-800 border-emerald-900 text-amber-200"
+                      : "bg-white border-slate-300 text-slate-700 hover:bg-red-50 hover:text-red-700"
+                  }`}
+                >
+                  ↶ Undo
+                </button>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEditSplits?.(stu);
-                }}
-                disabled={running}
-                title={
-                  running
-                    ? "Stop the clock to edit splits manually"
-                    : "Edit splits manually"
-                }
-                className={`px-2 py-2 rounded-lg text-[11px] font-semibold min-h-[40px] border transition disabled:opacity-30 ${
-                  isFinished
-                    ? "bg-emerald-800 border-emerald-900 text-emerald-100"
-                    : "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                ✎ Edit
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEditSplits?.(stu);
+                  }}
+                  disabled={running}
+                  title={
+                    running
+                      ? "Stop the clock to edit splits manually"
+                      : "Edit splits manually"
+                  }
+                  className={`flex-1 px-1.5 py-1.5 rounded-lg text-[11px] font-semibold min-h-[34px] border transition disabled:opacity-30 ${
+                    isFinished
+                      ? "bg-emerald-800 border-emerald-900 text-emerald-100"
+                      : "bg-white border-slate-300 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  ✎ Edit
+                </button>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSetStatus?.(stu, "absent");
-                }}
-                disabled={running}
-                className={`px-2 py-2 rounded-lg text-[11px] font-semibold min-h-[40px] border transition disabled:opacity-30 ${
-                  isAbsent
-                    ? "bg-amber-600 border-amber-700 text-white"
-                    : "bg-white border-slate-300 text-slate-500 hover:bg-amber-50"
-                }`}
-              >
-                Abs
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSetStatus?.(stu, "absent");
+                  }}
+                  disabled={running}
+                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold min-h-[34px] border transition disabled:opacity-30 ${
+                    isAbsent
+                      ? "bg-amber-600 border-amber-700 text-white"
+                      : "bg-white border-slate-300 text-slate-500 hover:bg-amber-50"
+                  }`}
+                >
+                  Abs
+                </button>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSetStatus?.(stu, "exempt");
-                }}
-                disabled={running}
-                className={`px-2 py-2 rounded-lg text-[11px] font-semibold min-h-[40px] border transition disabled:opacity-30 ${
-                  isExempt
-                    ? "bg-slate-700 border-slate-800 text-white"
-                    : "bg-white border-slate-300 text-slate-500 hover:bg-slate-100"
-                }`}
-              >
-                Ex
-              </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSetStatus?.(stu, "exempt");
+                  }}
+                  disabled={running}
+                  className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold min-h-[34px] border transition disabled:opacity-30 ${
+                    isExempt
+                      ? "bg-slate-700 border-slate-800 text-white"
+                      : "bg-white border-slate-300 text-slate-500 hover:bg-slate-100"
+                  }`}
+                >
+                  Ex
+                </button>
+              </div>
             </div>
           </div>
         );
-      })}
+        })}
+      </div>
     </div>
   );
 }
